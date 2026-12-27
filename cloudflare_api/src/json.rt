@@ -1,0 +1,39 @@
+//! Text as JSON strings.
+
+ghost { use Rattle.cloudflare_api.specs.Json as js };
+
+/// Adds bytes at the end.
+pub fn put(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ bytes.now }
+{
+    out.extend_from_slice(bytes);
+}
+
+/// The lowercase digit of a number below 16.
+fn digit(n: u8) -> u8
+    requires { n < 16 }
+    ensures { result ≡ js.digit n }
+{
+    if n < 10 { n + 48 } else { n + 87 }
+}
+
+/// Adds a JSON string, with its quotes. Other bytes than quotes, backslashes and control characters stay as they are, so
+/// `text` should be UTF-8.
+pub fn put_string(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ js.quoted text.now }
+{
+    out.push(b'"');
+    for &b in text {
+        if b == b'"' || b == b'\\' {
+            out.push(b'\\');
+            out.push(b);
+        } else if b < 32 {
+            put(out, b"\\u00");
+            out.push(digit(b / 16));
+            out.push(digit(b % 16));
+        } else {
+            out.push(b);
+        }
+    }
+    out.push(b'"');
+}

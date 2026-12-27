@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.openai_chat.crate.given use impl-Chat-body-given, json-put_string-given
+from Rattle.openai_chat.specs.Body use later, messages
+from Rattle.openai_chat.specs.Json use escaped
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub json-put_string {𝓁} : json-put_string-given {𝓁, _}
+json-put_string = record {
+  loop-b = λ now. now.out.old ++ escaped now.b-iterator ≡ now.args.out.old ++ 34 ∷ escaped now.text.now;
+}
+
+abbrev pub impl-Chat-body {𝓁} : impl-Chat-body-given {𝓁, _}
+impl-Chat-body = record {
+  loop-message = λ now.
+      now.out ++ cond now.first (messages now.message-iterator) (later now.message-iterator)
+      ≡ now.out-initial ++ messages now.self.now.messages;
+}

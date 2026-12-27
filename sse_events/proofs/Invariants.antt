@@ -1,0 +1,49 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.sse_events.crate.given use colon-given, has_nul-given, impl-Reader-read-given, is-given, run_end-given
+from Rattle.sse_events.specs use colon as colon_of, has_nul as has_nul_of, read_all, run, same
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub colon {𝓁} : colon-given {𝓁, _}
+colon = record {
+  loop-i = λ now.
+      (now.i + colon_of (drop now.i now.line.now) ≡ colon_of now.line.now) × (now.i ≤ length now.line.now);
+  loop-i-measure = λ now. length now.line - now.i;
+}
+
+abbrev pub has_nul {𝓁} : has_nul-given {𝓁, _}
+has_nul = record { loop-b = λ now. has_nul_of now.b-iterator ≡ has_nul_of now.bytes.now; }
+
+abbrev pub impl-Reader-read {𝓁} : impl-Reader-read-given {𝓁, _}
+impl-Reader-read = record {
+  loop-i = λ now.
+      (read_all now.self.old now.events.old (drop now.i now.bytes.now)
+        ≡ read_all now.args.self.old now.args.events.old now.bytes.now)
+      × (now.i ≤ length now.bytes.now) × (length now.self.old.line ≤ now.self.old.limit)
+      × (length now.self.old.text ≤ now.self.old.limit);
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub run_end {𝓁} : run_end-given {𝓁, _}
+run_end = record {
+  loop-i = λ now.
+      (now.i + run (drop now.i now.bytes.now) ≡ now.start + run (drop now.start now.bytes.now))
+      × (now.start ≤ now.i) × (now.i ≤ length now.bytes.now);
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub is {𝓁} : is-given {𝓁, _}
+is = record {
+  loop-i = λ now.
+      (same (drop now.i now.x.now) (drop now.i now.y.now) ≡ same now.x.now now.y.now) × (now.i ≤ length now.x.now)
+      × (now.i ≤ length now.y.now);
+  loop-i-measure = λ now. length now.x - now.i;
+}

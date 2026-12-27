@@ -1,0 +1,123 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Requests ⦃this_target : ThisTarget⦄ where
+
+from Rattle.s3_requests.crate.needs use
+    is_host_byte-returns-goal,
+    is_alphanumeric-returns-goal,
+    is_time-returns-goal,
+    is_time-returns-then-len-ne16-goal,
+    impl-Bucket-is_ready-returns-goal,
+    impl-Bucket-is_ready-returns-clause-day-goal,
+    impl-Bucket-object_path-returns-goal,
+    impl-Bucket-headers-returns-goal,
+    impl-Bucket-request-returns-goal,
+    impl-Bucket-get_object-returns-goal,
+    impl-Bucket-delete_object-returns-goal,
+    impl-Bucket-put_object-returns-goal,
+    impl-Bucket-put_file-returns-goal,
+    impl-Bucket-list_objects-returns-goal,
+    impl-Bucket-get_object-returns-then-not-is_key-goal,
+    impl-Bucket-delete_object-returns-then-not-is_key-goal,
+    impl-Bucket-put_object-returns-then-not-is_key-goal,
+    impl-Bucket-put_file-returns-then-not-is_key-goal,
+    impl-Bucket-list_objects-returns-then-not-is_ready-goal,
+    is_time-returns-then-not-fits-goal,
+    is_time-loop-b-preserved-goal,
+    signed-loop-header-init-goal
+from Rattle.s3_requests.specs.Calls use delete_object, fits_time, get_object, headers, is_alphanumeric, is_digit, is_host_byte, is_ready, is_time, list_objects, object_path, put_file, put_object, request, signed as signed_pairs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+pub is_host_byte-returns {𝓁} : is_host_byte-returns-goal {𝓁}
+unfolding is_host_byte
+is_host_byte-returns known = grind_qf
+
+pub is_alphanumeric-returns {𝓁} : is_alphanumeric-returns-goal {𝓁}
+unfolding is_alphanumeric
+is_alphanumeric-returns known = grind_qf
+
+pub is_time-returns {𝓁} : is_time-returns-goal {𝓁}
+unfolding is_time fits_time is_digit
+is_time-returns known = grind
+
+pub is_time-returns-then-len-ne16 {𝓁} : is_time-returns-then-len-ne16-goal {𝓁}
+unfolding is_time
+is_time-returns-then-len-ne16 known = grind
+
+pub impl-Bucket-is_ready-returns {𝓁} : impl-Bucket-is_ready-returns-goal {𝓁}
+unfolding is_ready
+impl-Bucket-is_ready-returns known = grind
+
+pub impl-Bucket-is_ready-returns-clause-day {𝓁} : impl-Bucket-is_ready-returns-clause-day-goal {𝓁}
+unfolding is_ready is_time
+impl-Bucket-is_ready-returns-clause-day known = grind
+
+pub impl-Bucket-object_path-returns {𝓁} : impl-Bucket-object_path-returns-goal {𝓁}
+unfolding object_path
+impl-Bucket-object_path-returns known = grind (append_assoc, append-nil)
+
+pub impl-Bucket-headers-returns {𝓁} : impl-Bucket-headers-returns-goal {𝓁}
+unfolding headers
+impl-Bucket-headers-returns known = grind (append_assoc, append-nil)
+
+pub impl-Bucket-request-returns {𝓁} : impl-Bucket-request-returns-goal {𝓁}
+unfolding request
+impl-Bucket-request-returns known = grind (append_assoc, append-nil)
+
+pub impl-Bucket-get_object-returns {𝓁} : impl-Bucket-get_object-returns-goal {𝓁}
+unfolding get_object
+impl-Bucket-get_object-returns known = grind (append_assoc, append-nil)
+
+pub impl-Bucket-delete_object-returns {𝓁} : impl-Bucket-delete_object-returns-goal {𝓁}
+unfolding delete_object
+impl-Bucket-delete_object-returns known = grind (append_assoc, append-nil)
+
+pub impl-Bucket-put_object-returns {𝓁} : impl-Bucket-put_object-returns-goal {𝓁}
+unfolding put_object
+impl-Bucket-put_object-returns known = grind (append_assoc, append-nil)
+
+pub impl-Bucket-put_file-returns {𝓁} : impl-Bucket-put_file-returns-goal {𝓁}
+unfolding put_file
+impl-Bucket-put_file-returns known = grind (append_assoc, append-nil)
+
+pub impl-Bucket-list_objects-returns {𝓁} : impl-Bucket-list_objects-returns-goal {𝓁}
+unfolding list_objects
+impl-Bucket-list_objects-returns known = grind (append_assoc, append-nil)
+
+pub impl-Bucket-get_object-returns-then-not-is_key {𝓁} : impl-Bucket-get_object-returns-then-not-is_key-goal {𝓁}
+unfolding get_object
+impl-Bucket-get_object-returns-then-not-is_key known = grind
+
+pub impl-Bucket-delete_object-returns-then-not-is_key {𝓁} : impl-Bucket-delete_object-returns-then-not-is_key-goal {𝓁}
+unfolding delete_object
+impl-Bucket-delete_object-returns-then-not-is_key known = grind
+
+pub impl-Bucket-put_object-returns-then-not-is_key {𝓁} : impl-Bucket-put_object-returns-then-not-is_key-goal {𝓁}
+unfolding put_object
+impl-Bucket-put_object-returns-then-not-is_key known = grind
+
+pub impl-Bucket-put_file-returns-then-not-is_key {𝓁} : impl-Bucket-put_file-returns-then-not-is_key-goal {𝓁}
+unfolding put_file
+impl-Bucket-put_file-returns-then-not-is_key known = grind
+
+pub impl-Bucket-list_objects-returns-then-not-is_ready {𝓁} : impl-Bucket-list_objects-returns-then-not-is_ready-goal {𝓁}
+unfolding list_objects
+impl-Bucket-list_objects-returns-then-not-is_ready known = grind
+
+pub is_time-returns-then-not-fits {𝓁} : is_time-returns-then-not-fits-goal {𝓁}
+unfolding is_time fits_time is_digit
+is_time-returns-then-not-fits known = grind
+
+pub is_time-loop-b-preserved {𝓁} : is_time-loop-b-preserved-goal {𝓁}
+unfolding is_time fits_time is_digit
+is_time-loop-b-preserved known = grind
+
+pub signed-loop-header-init {𝓁} : signed-loop-header-init-goal {𝓁}
+unfolding signed_pairs
+signed-loop-header-init known = grind

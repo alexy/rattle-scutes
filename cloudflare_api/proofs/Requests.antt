@@ -1,0 +1,108 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Requests ⦃this_target : ThisTarget⦄ where
+
+from Rattle.cloudflare_api.crate.needs use
+    upper-returns-goal,
+    is_plain-returns-goal,
+    record_json-returns-goal,
+    impl-Api-a-request-returns-goal,
+    impl-Api-a-list_zones-returns-goal,
+    impl-Api-a-list_records-returns-then-not-is_piece-goal,
+    impl-Api-a-list_records-returns-goal,
+    impl-Api-a-delete_record-returns-then-not-is_piece-goal,
+    impl-Api-a-delete_record-returns-goal,
+    impl-Api-a-purge_cache-returns-then-not-is_piece-goal,
+    impl-Api-a-purge_cache-returns-goal,
+    impl-Api-a-read_value-returns-then-not-is_piece-goal,
+    impl-Api-a-read_value-returns-goal,
+    impl-Api-a-delete_value-returns-then-not-is_piece-goal,
+    impl-Api-a-delete_value-returns-goal,
+    impl-Api-a-create_record-returns-then-not-is_piece-goal,
+    impl-Api-a-create_record-returns-goal,
+    impl-Api-a-write_value-returns-then-not-is_piece-goal,
+    impl-Api-a-write_value-returns-goal
+from Rattle.cloudflare_api.specs.Calls use create_record, delete_record, delete_value, is_plain, list_records, list_zones, purge_cache, read_value, record_json, request, upper, write_value
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+pub upper-returns {𝓁} : upper-returns-goal {𝓁}
+unfolding upper
+upper-returns known = grind (append_assoc, append-nil)
+
+pub is_plain-returns {𝓁} : is_plain-returns-goal {𝓁}
+unfolding is_plain
+is_plain-returns known = grind (append_assoc, append-nil)
+
+pub record_json-returns {𝓁} : record_json-returns-goal {𝓁}
+unfolding record_json
+record_json-returns known = grind (append_assoc, append-nil)
+
+pub impl-Api-a-request-returns {𝓁} : impl-Api-a-request-returns-goal {𝓁}
+unfolding request
+impl-Api-a-request-returns known = grind (append_assoc, append-nil)
+
+pub impl-Api-a-list_zones-returns {𝓁} : impl-Api-a-list_zones-returns-goal {𝓁}
+unfolding list_zones
+impl-Api-a-list_zones-returns known = grind (append_assoc, append-nil)
+
+pub impl-Api-a-list_records-returns {𝓁} : impl-Api-a-list_records-returns-goal {𝓁}
+unfolding list_records
+impl-Api-a-list_records-returns known = grind (append_assoc, append-nil)
+
+pub impl-Api-a-delete_record-returns {𝓁} : impl-Api-a-delete_record-returns-goal {𝓁}
+unfolding delete_record
+impl-Api-a-delete_record-returns known = grind (append_assoc, append-nil)
+
+pub impl-Api-a-purge_cache-returns {𝓁} : impl-Api-a-purge_cache-returns-goal {𝓁}
+unfolding purge_cache
+impl-Api-a-purge_cache-returns known = grind (append_assoc, append-nil)
+
+pub impl-Api-a-read_value-returns {𝓁} : impl-Api-a-read_value-returns-goal {𝓁}
+unfolding read_value
+impl-Api-a-read_value-returns known = grind (append_assoc, append-nil)
+
+pub impl-Api-a-delete_value-returns {𝓁} : impl-Api-a-delete_value-returns-goal {𝓁}
+unfolding delete_value
+impl-Api-a-delete_value-returns known = grind (append_assoc, append-nil)
+
+pub impl-Api-a-create_record-returns {𝓁} : impl-Api-a-create_record-returns-goal {𝓁}
+unfolding create_record
+impl-Api-a-create_record-returns known = grind (append_assoc, append-nil)
+
+pub impl-Api-a-write_value-returns {𝓁} : impl-Api-a-write_value-returns-goal {𝓁}
+unfolding write_value
+impl-Api-a-write_value-returns known = grind (append_assoc, append-nil)
+
+pub impl-Api-a-list_records-returns-then-not-is_piece {𝓁} : impl-Api-a-list_records-returns-then-not-is_piece-goal {𝓁}
+unfolding list_records
+impl-Api-a-list_records-returns-then-not-is_piece known = grind
+
+pub impl-Api-a-delete_record-returns-then-not-is_piece {𝓁} : impl-Api-a-delete_record-returns-then-not-is_piece-goal {𝓁}
+unfolding delete_record
+impl-Api-a-delete_record-returns-then-not-is_piece known = grind
+
+pub impl-Api-a-purge_cache-returns-then-not-is_piece {𝓁} : impl-Api-a-purge_cache-returns-then-not-is_piece-goal {𝓁}
+unfolding purge_cache
+impl-Api-a-purge_cache-returns-then-not-is_piece known = grind
+
+pub impl-Api-a-read_value-returns-then-not-is_piece {𝓁} : impl-Api-a-read_value-returns-then-not-is_piece-goal {𝓁}
+unfolding read_value
+impl-Api-a-read_value-returns-then-not-is_piece known = grind
+
+pub impl-Api-a-delete_value-returns-then-not-is_piece {𝓁} : impl-Api-a-delete_value-returns-then-not-is_piece-goal {𝓁}
+unfolding delete_value
+impl-Api-a-delete_value-returns-then-not-is_piece known = grind
+
+pub impl-Api-a-create_record-returns-then-not-is_piece {𝓁} : impl-Api-a-create_record-returns-then-not-is_piece-goal {𝓁}
+unfolding create_record
+impl-Api-a-create_record-returns-then-not-is_piece known = grind
+
+pub impl-Api-a-write_value-returns-then-not-is_piece {𝓁} : impl-Api-a-write_value-returns-then-not-is_piece-goal {𝓁}
+unfolding write_value
+impl-Api-a-write_value-returns-then-not-is_piece known = grind

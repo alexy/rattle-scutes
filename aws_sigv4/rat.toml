@@ -1,0 +1,8 @@
+[package]
+name = "aws_sigv4"
+version = "0.1.2"
+description = "Unofficial, not from AWS: signs AWS requests with Signature Version 4: SHA-256, HMAC, the signing key and the signature, proved equal to their specs. By Alexy Khrabrov"
+license = "Apache-2.0"
+repository = "https://github.com/alexy/rattle-scutes"
+
+[dependencies]

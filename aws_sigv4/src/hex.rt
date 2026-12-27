@@ -1,0 +1,23 @@
+//! Bytes as hexadecimal text. Everything here ends and never panics.
+
+ghost { use Rattle.aws_sigv4.specs.Hex as hex };
+
+/// The lowercase digit of a number below 16.
+fn digit(n: u8) -> u8
+    requires { n < 16 }
+    ensures { result ≡ hex.digit n }
+{
+    if n < 10 { n + 48 } else { n + 87 }
+}
+
+/// Two lowercase digits for each byte.
+pub fn encode(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ hex.encoded bytes.now }
+{
+    let mut out = Vec::new();
+    for &b in bytes {
+        out.push(digit(b / 16));
+        out.push(digit(b % 16));
+    }
+    out
+}

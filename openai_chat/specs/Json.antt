@@ -1,0 +1,35 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub digit : ℕ → ℕ
+digit n = cond (ltb n 10) (n + 48) (n + 87)
+
+-- A byte of a JSON string (RFC 8259, section 7). Control characters are `\u00XY`.
+abbrev pub escape : ℕ → List ℕ
+escape b =
+    cond (eqb b 34 || eqb b 92) [ 92, b ]
+      (cond (ltb b 32) [ 92, 117, 48, 48, digit (b / 16), digit (b % 16) ] [ b ])
+
+abbrev pub escaped : List ℕ → List ℕ
+escaped [] = []
+escaped (b ∷ rest) = escape b ++ escaped rest
+
+abbrev pub quoted : List ℕ → List ℕ
+quoted text = 34 ∷ (escaped text ++ [ 34 ])
+
+-- Where a string ends, for any reader that skips the byte after a backslash: what comes after the first quote that
+-- isn't skipped. `after` says that a backslash came just before.
+abbrev pub ends : (after : Bool) → List ℕ → Option (List ℕ)
+ends _ [] = None
+ends true (_ ∷ rest) = ends false rest
+ends false (b ∷ rest) = cond (eqb b 34) (Some rest) (ends (eqb b 92) rest)
+
+-- A quoted text ends at its own last quote, so no text can leave its string.
+abbrev pub StaysInside : Type 0
+StaysInside = (text rest : List ℕ) → ends false (escaped text ++ 34 ∷ rest) ≡ Some rest

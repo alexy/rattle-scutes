@@ -1,0 +1,372 @@
+//! Signed requests to read, write, list and delete objects in Amazon S3, Cloudflare R2 and other stores with S3's API.
+//! Unofficial: not from AWS. It does no IO: each function gives a `curl_config::Request`, and `curl_config::config`
+//! writes that for `curl --config -`. Replies to a list and errors are XML and need a parser, which isn't here.
+//!
+//! What is proved: every function returns without a panic, and gives the method, URL, headers and body that `specs/`
+//! defines. Every header in the request is signed but `Authorization` itself, and the path and query that are signed are
+//! those of the URL. A key can't be empty, so deleting an object can't become deleting its bucket. It can't add a `?` or
+//! `#`, or have `.` or `..` between slashes, so it can't leave its bucket. That a store takes these requests is not
+//! proved.
+
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { use Rattle.s3_requests.specs.Calls as calls };
+ghost { use Rattle.aws_sigv4.specs.Sign as sign };
+
+use aws_sigv4::{Pairs, Signer, canonical_request, payload_hash, uri_encode};
+use curl_config::{Header, Request};
+
+/// A bucket, who asks, and when. A function gives `None` if the host, name or time can't be one.
+#[derive(Drop)]
+pub struct Bucket {
+    /// Such as `s3.us-east-1.amazonaws.com` or `ACCOUNT.r2.cloudflarestorage.com`. The bucket's name goes in the path.
+    pub host: Vec<u8>,
+    /// Lowercase letters, digits, `-` and `.`
+    pub name: Vec<u8>,
+    /// Such as `us-east-1`, or `auto` for R2.
+    pub region: Vec<u8>,
+    pub key_id: Vec<u8>,
+    pub secret: Vec<u8>,
+    /// The session token that comes with temporary credentials.
+    pub session: Option<Vec<u8>>,
+    /// The time in UTC, such as `20150830T123600Z`. A store refuses a request that is some minutes old.
+    pub time: Vec<u8>,
+}
+
+/// Adds bytes at the end.
+fn put(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ bytes.now }
+{
+    out.extend_from_slice(bytes);
+}
+
+fn copy(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ bytes.now }
+{
+    let mut out = Vec::new();
+    put(&mut out, bytes);
+    out
+}
+
+fn is_host_byte(b: u8) -> bool
+    ensures { result ≡ calls.is_host_byte b }
+{
+    b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'-' || b == b'.' || b == b':'
+}
+
+/// Whether a text can be a host, with or without a port.
+fn is_host(text: &[u8]) -> bool
+    ensures { result ≡ calls.is_host text.now }
+{
+    if text.len() == 0 {
+        return false;
+    }
+    for &b in text {
+        if !is_host_byte(b) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_alphanumeric(b: u8) -> bool
+    ensures { result ≡ calls.is_alphanumeric b }
+{
+    b >= b'a' && b <= b'z' || b >= b'0' && b <= b'9'
+}
+
+/// Whether a text can be a bucket's name. It starts with a letter or digit, so it isn't `.` or `..`.
+fn is_name(text: &[u8]) -> bool
+    ensures { result ≡ calls.is_name text.now }
+{
+    if text.len() == 0 || !is_alphanumeric(text[0]) {
+        return false;
+    }
+    for &b in text {
+        if !is_alphanumeric(b) && b != b'-' && b != b'.' {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether a text is like `20150830T123600Z`.
+fn is_time(text: &[u8]) -> bool
+    ensures { result ≡ calls.is_time text.now }
+{
+    if text.len() != 16 {
+        return false;
+    }
+    let mut i: usize = 0;
+    for &b in text {
+        let fits = if i == 8 { b == b'T' } else if i == 15 { b == b'Z' } else { b >= b'0' && b <= b'9' };
+        if !fits {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether a text can be an object's key: not empty, and without a `.` or `..` between slashes, which curl and others
+/// take out of a path.
+fn is_key(text: &[u8]) -> bool
+    ensures { result ≡ calls.is_key text.now }
+{
+    if text.len() == 0 {
+        return false;
+    }
+    // How many dots the piece has. 0 is an empty piece, and 3 is one with anything else.
+    let mut dots: usize = 0;
+    for &b in text {
+        if b == b'/' {
+            if dots == 1 || dots == 2 {
+                return false;
+            }
+            dots = 0;
+        } else if b == b'.' && dots < 3 {
+            dots += 1;
+        } else {
+            dots = 3;
+        }
+    }
+    dots != 1 && dots != 2
+}
+
+fn header(name: &[u8], value: Vec<u8>) -> Header
+    ensures { result ≡ record { name = name.now; value = value } }
+{
+    Header { name: copy(name), value }
+}
+
+/// The headers in the order that a signature needs, with the host, which curl adds by itself.
+fn signed(host: &[u8], headers: &[Header]) -> Pairs
+    ensures { result.items ≡ calls.signed host.now headers.now }
+{
+    let mut pairs = Pairs::new();
+    pairs.add_header(b"host", host);
+    for header in headers {
+        pairs.add_header(&header.name, &header.value);
+    }
+    pairs
+}
+
+impl Bucket {
+    fn is_ready(&self) -> bool
+        ensures { result ≡ calls.is_ready self.now }
+        ensures day { result ≡ true → 8 ≤ length self.now.time }
+    {
+        is_host(&self.host) && is_name(&self.name) && is_time(&self.time)
+    }
+
+    fn object_path(&self, key: &[u8]) -> Vec<u8>
+        ensures { result ≡ calls.object_path self.now.name key.now }
+    {
+        let mut path = Vec::new();
+        path.push(b'/');
+        put(&mut path, &self.name);
+        path.push(b'/');
+        put(&mut path, &uri_encode(key, true));
+        path
+    }
+
+    /// The headers without `Authorization`.
+    fn headers(&self, hash: &[u8], content_type: Option<Vec<u8>>) -> Vec<Header>
+        ensures { result ≡ calls.headers self.now hash.now content_type }
+    {
+        let mut headers = Vec::new();
+        headers.push(header(b"X-Amz-Date", copy(&self.time)));
+        headers.push(header(b"X-Amz-Content-Sha256", copy(hash)));
+        if let Some(session) = &self.session {
+            headers.push(header(b"X-Amz-Security-Token", copy(session)));
+        }
+        if let Some(kind) = content_type {
+            headers.push(header(b"Content-Type", kind));
+        }
+        headers
+    }
+
+    fn request(&self, method: &[u8], path: &[u8], query: &Pairs, hash: &[u8], content_type: Option<Vec<u8>>, body: Option<Vec<u8>>) -> Request
+        requires { 8 ≤ length self.now.time }
+        ensures { result ≡ calls.request self.now method.now path.now query.now.items hash.now content_type body }
+    {
+        let mut headers = self.headers(hash, content_type);
+        let pairs = signed(&self.host, &headers);
+        let text = canonical_request(method, path, query, &pairs, hash);
+        let signer = Signer {
+            key_id: &self.key_id,
+            secret: &self.secret,
+            time: &self.time,
+            region: &self.region,
+            service: b"s3",
+        };
+        headers.push(header(b"Authorization", signer.authorization(&text, &pairs)));
+        let mut url = Vec::new();
+        put(&mut url, b"https://");
+        put(&mut url, &self.host);
+        put(&mut url, path);
+        let search = query.query();
+        if search.len() > 0 {
+            url.push(b'?');
+            put(&mut url, &search);
+        }
+        Request { method: copy(method), url, headers, body }
+    }
+
+    /// Reads an object.
+    pub fn get_object(&self, key: &[u8]) -> Option<Request>
+        ensures { result ≡ calls.get_object self.now key.now }
+    {
+        if !self.is_ready() || !is_key(key) {
+            return None;
+        }
+        Some(self.request(b"GET", &self.object_path(key), &Pairs::new(), &payload_hash(b""), None, None))
+    }
+
+    /// Deletes an object.
+    pub fn delete_object(&self, key: &[u8]) -> Option<Request>
+        ensures { result ≡ calls.delete_object self.now key.now }
+    {
+        if !self.is_ready() || !is_key(key) {
+            return None;
+        }
+        Some(self.request(b"DELETE", &self.object_path(key), &Pairs::new(), &payload_hash(b""), None, None))
+    }
+
+    /// Writes an object. `curl_config::config` refuses a body with a zero byte: use `put_file` for such a one.
+    pub fn put_object(&self, key: &[u8], content_type: &[u8], body: Vec<u8>) -> Option<Request>
+        ensures { result ≡ calls.put_object self.now key.now content_type.now body }
+    {
+        if !self.is_ready() || !is_key(key) {
+            return None;
+        }
+        let hash = payload_hash(&body);
+        Some(self.request(b"PUT", &self.object_path(key), &Pairs::new(), &hash, Some(copy(content_type)), Some(body)))
+    }
+
+    /// Writes an object whose body curl reads: `curl --config - --data-binary @FILE`. `hash` is the body's
+    /// `aws_sigv4::payload_hash`, or `UNSIGNED-PAYLOAD`, which leaves the body out of the signature.
+    pub fn put_file(&self, key: &[u8], content_type: &[u8], hash: &[u8]) -> Option<Request>
+        ensures { result ≡ calls.put_file self.now key.now content_type.now hash.now }
+    {
+        if !self.is_ready() || !is_key(key) {
+            return None;
+        }
+        Some(self.request(b"PUT", &self.object_path(key), &Pairs::new(), hash, Some(copy(content_type)), None))
+    }
+
+    /// Lists the objects whose keys start with `prefix`, at most 1000 at a time. A reply that has more after it gives a
+    /// `NextContinuationToken`, which is `next` for the request after it.
+    pub fn list_objects(&self, prefix: &[u8], next: Option<Vec<u8>>) -> Option<Request>
+        ensures { result ≡ calls.list_objects self.now prefix.now next }
+    {
+        if !self.is_ready() {
+            return None;
+        }
+        let mut path = Vec::new();
+        path.push(b'/');
+        put(&mut path, &self.name);
+        let mut query = Pairs::new();
+        query.add_parameter(b"list-type", b"2");
+        query.add_parameter(b"prefix", prefix);
+        if let Some(token) = &next {
+            query.add_parameter(b"continuation-token", token);
+        }
+        Some(self.request(b"GET", &path, &query, &payload_hash(b""), None, None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Bucket;
+
+    #[partial]
+    fn bucket() -> Bucket {
+        Bucket {
+            host: b"s3.us-east-1.amazonaws.com".to_vec(),
+            name: b"my.bucket".to_vec(),
+            region: b"us-east-1".to_vec(),
+            key_id: b"AKIDEXAMPLE".to_vec(),
+            secret: b"wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY".to_vec(),
+            session: None,
+            time: b"20150830T123600Z".to_vec(),
+        }
+    }
+
+    // The signatures here are from a signer in Python that shares nothing with this one.
+    #[test]
+    #[partial]
+    fn reads_with_a_session() {
+        let mut store = bucket();
+        store.session = Some(b"tok/en==".to_vec());
+        let made = store.get_object(b"a b/\xc3\xa9?.txt").unwrap();
+        assert!(made.method == b"GET");
+        assert!(made.url == b"https://s3.us-east-1.amazonaws.com/my.bucket/a%20b/%C3%A9%3F.txt");
+        assert!(made.headers.len() == 4);
+        assert!(made.headers[2].value == b"tok/en==");
+        assert!(made.headers[3].name == b"Authorization");
+        assert!(made.headers[3].value == b"AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=1c1fd5708821c72980ac649278b4266b4b601908772b7591498c1b859e8f8d90");
+        assert!(made.body.is_none());
+    }
+
+    #[test]
+    #[partial]
+    fn writes() {
+        let made = bucket().put_object(b"k", b"text/plain", b"hi".to_vec()).unwrap();
+        assert!(made.method == b"PUT");
+        assert!(made.headers.len() == 4);
+        assert!(made.headers[2].value == b"text/plain");
+        assert!(made.headers[3].value == b"AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/s3/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=d94e3373546a2cb1f9e581e8696c5f54883244aabb67b1fa92a2f8ff1a07b231");
+        assert!(made.body == Some(b"hi".to_vec()));
+        let same = bucket().put_file(b"k", b"text/plain", &aws_sigv4::payload_hash(b"hi")).unwrap();
+        assert!(same.headers.len() == 4);
+        assert!(same.headers[3].value == made.headers[3].value);
+        assert!(same.body.is_none());
+        assert!(curl_config::config(&made).is_some());
+    }
+
+    #[test]
+    #[partial]
+    fn lists() {
+        let made = bucket().list_objects(b"a/b c", Some(b"x+y=".to_vec())).unwrap();
+        assert!(made.url == b"https://s3.us-east-1.amazonaws.com/my.bucket?continuation-token=x%2By%3D&list-type=2&prefix=a%2Fb%20c");
+        assert!(made.headers.len() == 3);
+        assert!(made.headers[2].value == b"AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=ae76ef9f15b43eae8b8517b12191f3dbd08a09e60d0dfdf08583c0531b65d2ec");
+        assert!(bucket().list_objects(b"", None).unwrap().url == b"https://s3.us-east-1.amazonaws.com/my.bucket?list-type=2&prefix=");
+    }
+
+    #[test]
+    #[partial]
+    fn stays_in_the_bucket() {
+        assert!(bucket().delete_object(b"").is_none());
+        assert!(bucket().delete_object(b"..").is_none());
+        assert!(bucket().delete_object(b"a/../../other/k").is_none());
+        assert!(bucket().delete_object(b"a/.").is_none());
+        assert!(bucket().delete_object(b"./a").is_none());
+        assert!(bucket().delete_object(b"a/...").is_some());
+        assert!(bucket().delete_object(b".a/b..").is_some());
+        assert!(bucket().delete_object(b"a//b/").is_some());
+        let made = bucket().delete_object(b"a?b#c%2e").unwrap();
+        assert!(made.method == b"DELETE");
+        assert!(made.url == b"https://s3.us-east-1.amazonaws.com/my.bucket/a%3Fb%23c%252e");
+    }
+
+    #[test]
+    #[partial]
+    fn refuses_what_is_not_a_bucket() {
+        let mut store = bucket();
+        store.name = b"..".to_vec();
+        assert!(store.get_object(b"k").is_none());
+        store.name = b"a/b".to_vec();
+        assert!(store.get_object(b"k").is_none());
+        store.name = b"".to_vec();
+        assert!(store.list_objects(b"", None).is_none());
+        store = bucket();
+        store.host = b"me@evil.example".to_vec();
+        assert!(store.get_object(b"k").is_none());
+        store = bucket();
+        store.time = b"2015-08-30T12:36".to_vec();
+        assert!(store.get_object(b"k").is_none());
+    }
+}

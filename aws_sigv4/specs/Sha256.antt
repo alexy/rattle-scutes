@@ -1,0 +1,134 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+from Rattle.aws_sigv4.types use sha256-State as State
+from Rattle.core.specs.Numbers.Bits use rotate_right
+
+-- SHA-256, as FIPS 180-4 has it. A word is a number below 2 ^ 32.
+
+unfoldable pub plus : ℕ → ℕ → ℕ
+plus x y = (x + y) % 2 ^ 32
+
+abbrev pub turn : ℕ → ℕ → ℕ
+turn x n = rotate_right 32 x n
+
+-- 4.1.2
+unfoldable pub big0 : ℕ → ℕ
+big0 x = bit_xor (bit_xor (turn x 2) (turn x 13)) (turn x 22)
+
+unfoldable pub big1 : ℕ → ℕ
+big1 x = bit_xor (bit_xor (turn x 6) (turn x 11)) (turn x 25)
+
+unfoldable pub small0 : ℕ → ℕ
+small0 x = bit_xor (bit_xor (turn x 7) (turn x 18)) (x / 2 ^ 3)
+
+unfoldable pub small1 : ℕ → ℕ
+small1 x = bit_xor (bit_xor (turn x 17) (turn x 19)) (x / 2 ^ 10)
+
+unfoldable pub choose : ℕ → ℕ → ℕ → ℕ
+choose x y z = bit_xor (bit_and x y) (bit_and (2 ^ 32 - 1 - x) z)
+
+unfoldable pub majority : ℕ → ℕ → ℕ → ℕ
+majority x y z = bit_xor (bit_xor (bit_and x y) (bit_and x z)) (bit_and y z)
+
+-- 4.2.2
+abbrev pub constants : List ℕ
+constants = [
+    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
+  ]
+
+-- 6.2.2, step 3
+unfoldable pub round : State → (k w : ℕ) → State
+round s k w =
+    let one = plus (plus (plus (plus s.h (big1 s.e)) (choose s.e s.f s.g)) k) w in
+    let two = plus (big0 s.a) (majority s.a s.b s.c) in
+    record { a = plus one two; b = s.a; c = s.b; d = s.c; e = plus s.d one; f = s.e; g = s.f; h = s.g }
+
+abbrev pub rounds : State → (ks ws : List ℕ) → State
+rounds s [] _ = s
+rounds s (_ ∷ _) [] = s
+rounds s (k ∷ ks) (w ∷ ws) = rounds (round s k w) ks ws
+
+-- Four bytes, the highest first.
+unfoldable pub word : ℕ → ℕ → ℕ → ℕ → ℕ
+word a b c d = a * 16777216 + b * 65536 + c * 256 + d
+
+abbrev pub words : List ℕ → List ℕ
+words (a ∷ b ∷ c ∷ d ∷ rest) = word a b c d ∷ words rest
+words _ = []
+
+-- 6.2.2, step 1: the word at `t` from the ones before it, and `count` more of them.
+unfoldable pub next : (ws : List ℕ) (t : ℕ) → ℕ
+next ws t =
+    plus (plus (plus (small1 (get_or ws (t - 2) 0)) (get_or ws (t - 7) 0)) (small0 (get_or ws (t - 15) 0)))
+      (get_or ws (t - 16) 0)
+
+abbrev pub extended : (count : ℕ) → List ℕ → List ℕ
+extended zero ws = ws
+extended (suc count) ws = extended count (ws ++ [ next ws (length ws) ])
+
+unfoldable pub schedule : List ℕ → List ℕ
+schedule block = extended 48 (words block)
+
+-- Step 4
+unfoldable pub added : State → State → State
+added s t = record {
+    a = plus s.a t.a; b = plus s.b t.b; c = plus s.c t.c; d = plus s.d t.d;
+    e = plus s.e t.e; f = plus s.f t.f; g = plus s.g t.g; h = plus s.h t.h
+  }
+
+unfoldable pub compress : State → List ℕ → State
+compress s block = added s (rounds s constants (schedule block))
+
+-- 6.2: `count` blocks of 64 bytes, one after the other.
+abbrev pub absorbed : (count : ℕ) → State → List ℕ → State
+absorbed zero s _ = s
+absorbed (suc count) s bytes = absorbed count (compress s (take 64 bytes)) (drop 64 bytes)
+
+unfoldable pub word_bytes : ℕ → List ℕ
+word_bytes x = [ x / 16777216, x / 65536 % 256, x / 256 % 256, x % 256 ]
+
+unfoldable pub state_bytes : State → List ℕ
+state_bytes s =
+    word_bytes s.a ++ word_bytes s.b ++ word_bytes s.c ++ word_bytes s.d ++ word_bytes s.e ++ word_bytes s.f
+      ++ word_bytes s.g ++ word_bytes s.h
+
+-- 5.1.1: a 1 bit, zeros, and the length in bits as 64 bits.
+unfoldable pub padding : (len : ℕ) → List ℕ
+padding len =
+    let bits = len * 8 % 2 ^ 64 in
+    128 ∷ replicate ((119 - len % 64) % 64) 0 ++ word_bytes (bits / 4294967296) ++ word_bytes (bits % 4294967296)
+
+-- 5.3.3
+abbrev pub initial : State
+initial = record {
+    a = 1779033703; b = 3144134277; c = 1013904242; d = 2773480762;
+    e = 1359893119; f = 2600822924; g = 528734635; h = 1541459225
+  }
+
+unfoldable pub digest : List ℕ → List ℕ
+digest message =
+    let padded = message ++ padding (length message) in
+    state_bytes (absorbed (length padded / 64) initial padded)
+
+-- HMAC, as RFC 2104 has it, for a block of 64 bytes.
+unfoldable pub key_block : (key : List ℕ) (pad : ℕ) → List ℕ
+key_block key pad = map (λ b. bit_xor b pad) key ++ replicate (64 - length key) pad
+
+unfoldable pub hmac_short : (key message : List ℕ) → List ℕ
+hmac_short key message = digest (key_block key 92 ++ digest (key_block key 54 ++ message))
+
+unfoldable pub hmac : (key message : List ℕ) → List ℕ
+hmac key message = cond (ltb 64 (length key)) (hmac_short (digest key) message) (hmac_short key message)

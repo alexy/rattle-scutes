@@ -1,0 +1,102 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+from Rattle.sse_events.types use Data, Done, Event, Field, Id, Kind, More, Other, Reader, Step, TooLong
+
+-- `text/event-stream`, as section 9.2.6 of the HTML standard has it. Text is a list of its bytes.
+
+abbrev pub colon : List ℕ → ℕ
+colon [] = 0
+colon (b ∷ rest) = cond (eqb b 58) 0 (1 + colon rest)
+
+-- From the colon on: without the colon, and without one space after it.
+abbrev pub after : List ℕ → List ℕ
+after [] = []
+after (_ ∷ []) = []
+after (_ ∷ b ∷ rest) = cond (eqb b 32) rest (b ∷ rest)
+
+abbrev pub same : (x y : List ℕ) → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (a ∷ x) (b ∷ y) = eqb a b && same x y
+
+-- "data", "event" and "id"
+unfoldable pub field : List ℕ → Field
+field name =
+    cond (same name [ 100, 97, 116, 97 ]) Data
+      (cond (same name [ 101, 118, 101, 110, 116 ]) Kind (cond (same name [ 105, 100 ]) Id Other))
+
+abbrev pub has_nul : List ℕ → Bool
+has_nul [] = false
+has_nul (b ∷ rest) = cond (eqb b 0) true (has_nul rest)
+
+unfoldable pub has_mark : List ℕ → Bool
+has_mark line = cond (ltb (length line) 3) false (same (take 3 line) [ 239, 187, 191 ])
+
+abbrev pub start : (limit : ℕ) → Reader
+start limit = record {
+    limit = limit; failed = false; first = true; after_cr = false; line = []; kind = []; text = []; has_text = false;
+    id = []
+  }
+
+-- An empty line: the event is done, if it has any data.
+unfoldable pub dispatched : Reader → Reader × Step
+dispatched r =
+    (record r { kind = []; text = []; has_text = false },
+      cond r.has_text (Done (record { kind = r.kind; text = r.text; id = r.id })) More)
+
+-- One more line of data.
+unfoldable pub text_added : Reader → (value : List ℕ) → Reader × Step
+text_added r value =
+    let text = r.text ++ cond r.has_text [ 10 ] [] ++ value in
+    cond (leb (length text) r.limit) (record r { text = text; has_text = true }, More)
+      (record r { failed = true }, TooLong)
+
+unfoldable pub field_read : Reader → Field → (value : List ℕ) → Reader × Step
+field_read r Data value = text_added r value
+field_read r Kind value = (record r { kind = value }, More)
+field_read r Id value = (record r { id = cond (has_nul value) r.id value }, More)
+field_read r Other value = (r, More)
+
+unfoldable pub line_ended : Reader → Reader × Step
+line_ended r =
+    let line = drop (cond (r.first && has_mark r.line) 3 0) r.line in
+    let next : Reader = record r { first = false; line = [] } in
+    cond (eqb (length line) 0) (dispatched next)
+      (field_read next (field (take (colon line) line)) (after (drop (colon line) line)))
+
+unfoldable pub pushed : Reader → (b : ℕ) → Reader × Step
+pushed r b =
+    let next : Reader = record r { after_cr = eqb b 13 } in
+    cond r.failed (r, TooLong)
+      (cond (r.after_cr && eqb b 10) (next, More)
+        (cond (eqb b 10 || eqb b 13) (line_ended next)
+          (cond (eqb (length r.line) r.limit) (record next { failed = true }, TooLong)
+            (record next { line = r.line ++ [ b ] }, More))))
+
+-- How many bytes come before the first line end.
+abbrev pub run : List ℕ → ℕ
+run [] = 0
+run (b ∷ rest) = cond (eqb b 10 || eqb b 13) 0 (1 + run rest)
+
+abbrev pub with_event : List Event → Step → List Event
+with_event events (Done event) = events ++ [ event ]
+with_event events More = events
+with_event events TooLong = events
+
+-- Byte by byte, so it doesn't matter how the bytes are split.
+abbrev pub read_all : Reader → List Event → List ℕ → Reader × List Event
+read_all r events [] = (r, events)
+read_all r events (b ∷ rest) = let next = pushed r b in read_all next.0 (with_event events next.1) rest
+
+pub read-append : (r : Reader) (events : List Event) (front back : List ℕ) →
+    read_all r events (front ++ back) ≡ (let middle = read_all r events front in read_all middle.0 middle.1 back)
+read-append r events [] back = refl
+read-append r events (b ∷ front) back =
+    let next = pushed r b in read-append next.0 (with_event events next.1) front back

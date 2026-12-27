@@ -1,0 +1,8 @@
+[package]
+name = "curl_config"
+version = "0.1.1"
+description = "Writes an HTTP request as a config for curl -K, proved that no text in it can end its quotes or add an option. By Alexy Khrabrov"
+license = "Apache-2.0"
+repository = "https://github.com/alexy/rattle-scutes"
+
+[dependencies]

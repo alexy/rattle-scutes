@@ -1,0 +1,128 @@
+//! Signature Version 4, step by step.
+
+ghost { use Rattle.aws_sigv4.specs.Sign as sign };
+
+use crate::hex;
+use crate::pairs::Pairs;
+use crate::sha256::{digest, hmac};
+use crate::text::put;
+
+/// Who signs, for which day, region and service.
+#[derive(Clone, Copy)]
+pub struct Signer<'a> {
+    /// The access key's ID, such as `AKIDEXAMPLE`.
+    pub key_id: &'a [u8],
+    pub secret: &'a [u8],
+    /// The request's time in UTC, such as `20150830T123600Z`.
+    pub time: &'a [u8],
+    pub region: &'a [u8],
+    pub service: &'a [u8],
+}
+
+/// The lowercase hexadecimal SHA-256 of a body, as `x-amz-content-sha256` has it.
+pub fn payload_hash(body: &[u8]) -> Vec<u8>
+    ensures { result ≡ sign.payload_hash body.now }
+{
+    hex::encode(&digest(body))
+}
+
+/// The request as AWS will see it. `path` is encoded already, `query` and `headers` are sorted by `Pairs`, and `headers`
+/// has at least `host`.
+pub fn canonical_request(method: &[u8], path: &[u8], query: &Pairs, headers: &Pairs, payload_hash: &[u8]) -> Vec<u8>
+    ensures {
+        result ≡ sign.canonical_request method.now path.now query.now.items headers.now.items payload_hash.now
+    }
+{
+    let mut out = Vec::new();
+    put(&mut out, method);
+    out.push(b'\n');
+    put(&mut out, path);
+    out.push(b'\n');
+    put(&mut out, &query.query());
+    out.push(b'\n');
+    put(&mut out, &headers.header_lines());
+    out.push(b'\n');
+    put(&mut out, &headers.names());
+    out.push(b'\n');
+    put(&mut out, payload_hash);
+    out
+}
+
+/// `20150830/us-east-1/s3/aws4_request`
+pub fn scope(day: &[u8], region: &[u8], service: &[u8]) -> Vec<u8>
+    ensures { result ≡ sign.scope day.now region.now service.now }
+{
+    let mut out = Vec::new();
+    put(&mut out, day);
+    out.push(b'/');
+    put(&mut out, region);
+    out.push(b'/');
+    put(&mut out, service);
+    put(&mut out, b"/aws4_request");
+    out
+}
+
+/// What the key signs.
+pub fn string_to_sign(time: &[u8], scope: &[u8], canonical_request: &[u8]) -> Vec<u8>
+    ensures { result ≡ sign.string_to_sign time.now scope.now canonical_request.now }
+{
+    let mut out = Vec::new();
+    put(&mut out, b"AWS4-HMAC-SHA256\n");
+    put(&mut out, time);
+    out.push(b'\n');
+    put(&mut out, scope);
+    out.push(b'\n');
+    put(&mut out, &payload_hash(canonical_request));
+    out
+}
+
+/// The key for one day, region and service. It's good for all of that day's requests.
+pub fn signing_key(secret: &[u8], day: &[u8], region: &[u8], service: &[u8]) -> Vec<u8>
+    ensures { result ≡ sign.signing_key secret.now day.now region.now service.now }
+{
+    let mut first = Vec::new();
+    put(&mut first, b"AWS4");
+    put(&mut first, secret);
+    let by_day = hmac(&first, day);
+    let by_region = hmac(&by_day, region);
+    let by_service = hmac(&by_region, service);
+    hmac(&by_service, b"aws4_request")
+}
+
+impl<'a> Signer<'a> {
+    /// The signature of a canonical request, in hexadecimal.
+    pub fn signature(&self, canonical_request: &[u8]) -> Vec<u8>
+        requires { 8 ≤ length self.now.time.now }
+        ensures {
+            result
+            ≡ sign.signature self.now.secret.now self.now.time.now self.now.region.now self.now.service.now
+              canonical_request.now
+        }
+    {
+        let day = &self.time[0..8];
+        let scope = scope(day, self.region, self.service);
+        let text = string_to_sign(self.time, &scope, canonical_request);
+        hex::encode(&hmac(&signing_key(self.secret, day, self.region, self.service), &text))
+    }
+
+    /// The value of the request's `Authorization` header.
+    pub fn authorization(&self, canonical_request: &[u8], headers: &Pairs) -> Vec<u8>
+        requires { 8 ≤ length self.now.time.now }
+        ensures {
+            result
+            ≡ sign.authorization self.now.key_id.now self.now.secret.now self.now.time.now self.now.region.now
+              self.now.service.now canonical_request.now headers.now.items
+        }
+    {
+        let mut out = Vec::new();
+        put(&mut out, b"AWS4-HMAC-SHA256 Credential=");
+        put(&mut out, self.key_id);
+        out.push(b'/');
+        put(&mut out, &scope(&self.time[0..8], self.region, self.service));
+        put(&mut out, b", SignedHeaders=");
+        put(&mut out, &headers.names());
+        put(&mut out, b", Signature=");
+        put(&mut out, &self.signature(canonical_request));
+        out
+    }
+}

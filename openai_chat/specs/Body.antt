@@ -1,0 +1,48 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+from Rattle.openai_chat.specs.Json use quoted
+from Rattle.openai_chat.types use Assistant, Chat, Message, Role, System, User
+from Rattle.curl_config.types use Header, Request
+
+-- "system", "user" and "assistant"
+abbrev pub role : Role → List ℕ
+role System = [ 115, 121, 115, 116, 101, 109 ]
+role User = [ 117, 115, 101, 114 ]
+role Assistant = [ 97, 115, 115, 105, 115, 116, 97, 110, 116 ]
+
+-- {"role":"ROLE","content":"TEXT"}
+unfoldable pub message : Message → List ℕ
+message m = [ 123, 34, 114, 111, 108, 101, 34, 58, 34 ] ++ role m.role ++ [ 34, 44, 34, 99, 111, 110, 116, 101, 110, 116, 34, 58 ] ++ quoted m.content ++ [ 125 ]
+
+abbrev pub later : List Message → List ℕ
+later [] = []
+later (m ∷ rest) = 44 ∷ (message m ++ later rest)
+
+-- With commas between them.
+abbrev pub messages : List Message → List ℕ
+messages [] = []
+messages (m ∷ rest) = message m ++ later rest
+
+-- {"model":"MODEL","messages":[...],"stream":true}, without `stream` if it's false
+unfoldable pub chat : Chat → List ℕ
+chat c =
+    [ 123, 34, 109, 111, 100, 101, 108, 34, 58 ] ++ quoted c.model ++ [ 44, 34, 109, 101, 115, 115, 97, 103, 101, 115, 34, 58, 91 ] ++ messages c.messages
+      ++ cond c.stream [ 93, 44, 34, 115, 116, 114, 101, 97, 109, 34, 58, 116, 114, 117, 101, 125 ] [ 93, 125 ]
+
+-- POST BASE/chat/completions, with the key and the content's type
+unfoldable pub request : (base key : List ℕ) → Chat → Request
+request base key c = record {
+    method = [ 80, 79, 83, 84 ];
+    url = base ++ [ 47, 99, 104, 97, 116, 47, 99, 111, 109, 112, 108, 101, 116, 105, 111, 110, 115 ];
+    headers = [
+        record { name = [ 65, 117, 116, 104, 111, 114, 105, 122, 97, 116, 105, 111, 110 ]; value = [ 66, 101, 97, 114, 101, 114, 32 ] ++ key },
+        record { name = [ 67, 111, 110, 116, 101, 110, 116, 45, 84, 121, 112, 101 ]; value = [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 106, 115, 111, 110 ] }
+      ];
+    body = Some (chat c)
+  }

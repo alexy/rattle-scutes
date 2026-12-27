@@ -1,0 +1,179 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+from Rattle.aws_sigv4.specs.Pairs use encoded, inserted, lowercase, query, trimmed
+from Rattle.aws_sigv4.specs.Sign use authorization, canonical_request, payload_hash
+from Rattle.aws_sigv4.specs.Text use uri_encoded
+from Rattle.aws_sigv4.types use pairs-Pair as Pair
+from Rattle.curl_config.types use Header, Request
+from Rattle.s3_requests.types use Bucket
+
+-- Requests of S3's API, with the bucket in the path. Text is a list of its bytes.
+
+unfoldable pub is_digit : ℕ → Bool
+is_digit b = leb 48 b && leb b 57
+
+unfoldable pub is_alphanumeric : ℕ → Bool
+is_alphanumeric b = (leb 97 b && leb b 122) || (leb 48 b && leb b 57)
+
+-- a-z A-Z 0-9 - . :
+unfoldable pub is_host_byte : ℕ → Bool
+is_host_byte b =
+    (leb 97 b && leb b 122) || (leb 65 b && leb b 90) || (leb 48 b && leb b 57) || eqb b 45 || eqb b 46 || eqb b 58
+
+abbrev pub are_host_bytes : List ℕ → Bool
+are_host_bytes [] = true
+are_host_bytes (b ∷ rest) = cond (is_host_byte b) (are_host_bytes rest) false
+
+abbrev pub is_host : List ℕ → Bool
+is_host [] = false
+is_host (b ∷ rest) = are_host_bytes (b ∷ rest)
+
+abbrev pub are_name_bytes : List ℕ → Bool
+are_name_bytes [] = true
+are_name_bytes (b ∷ rest) = cond (is_alphanumeric b || eqb b 45 || eqb b 46) (are_name_bytes rest) false
+
+abbrev pub is_name : List ℕ → Bool
+is_name [] = false
+is_name (b ∷ rest) = cond (is_alphanumeric b) (are_name_bytes (b ∷ rest)) false
+
+-- Digits, but T at 8 and Z at 15
+unfoldable pub fits_time : ℕ → ℕ → Bool
+fits_time i b = cond (eqb i 8) (eqb b 84) (cond (eqb i 15) (eqb b 90) (is_digit b))
+
+abbrev pub time_from : ℕ → List ℕ → Bool
+time_from _ [] = true
+time_from i (b ∷ rest) = cond (fits_time i b) (time_from (suc i) rest) false
+
+unfoldable pub is_time : List ℕ → Bool
+is_time text = cond (eqb (length text) 16) (time_from 0 text) false
+
+-- Whether no piece between slashes is `.` or `..`. `dots` tells of the piece so far: 0 to 2 say that it is that many
+-- dots, and 3 that it is something else.
+abbrev pub has_no_dots : (dots : ℕ) → List ℕ → Bool
+has_no_dots dots [] = not (eqb dots 1 || eqb dots 2)
+has_no_dots dots (b ∷ rest) =
+    cond (eqb b 47) (cond (eqb dots 1 || eqb dots 2) false (has_no_dots 0 rest))
+      (cond (eqb b 46 && ltb dots 3) (has_no_dots (suc dots) rest) (has_no_dots 3 rest))
+
+abbrev pub is_key : List ℕ → Bool
+is_key [] = false
+is_key (b ∷ rest) = has_no_dots 0 (b ∷ rest)
+
+unfoldable pub is_ready : Bucket → Bool
+is_ready b = is_host b.host && is_name b.name && is_time b.time
+
+-- Every header is signed, and the host.
+abbrev pub signed_after : List Pair → List Header → List Pair
+signed_after pairs [] = pairs
+signed_after pairs (h ∷ rest) =
+    signed_after (inserted (record { name = lowercase h.name; value = trimmed h.value }) pairs) rest
+
+unfoldable pub signed : (host : List ℕ) → List Header → List Pair
+signed host headers =
+    signed_after (inserted (record { name = lowercase [ 104, 111, 115, 116 ]; value = trimmed host }) []) headers
+
+abbrev pub session_header : Option (List ℕ) → List Header
+session_header None = []
+session_header (Some session) = [ record { name = [ 88, 45, 65, 109, 122, 45, 83, 101, 99, 117, 114, 105, 116, 121, 45, 84, 111, 107, 101, 110 ]; value = session } ]
+
+abbrev pub type_header : Option (List ℕ) → List Header
+type_header None = []
+type_header (Some kind) = [ record { name = [ 67, 111, 110, 116, 101, 110, 116, 45, 84, 121, 112, 101 ]; value = kind } ]
+
+unfoldable pub headers : Bucket → (hash : List ℕ) (kind : Option (List ℕ)) → List Header
+headers b hash kind =
+    [ record { name = [ 88, 45, 65, 109, 122, 45, 68, 97, 116, 101 ]; value = b.time }, record { name = [ 88, 45, 65, 109, 122, 45, 67, 111, 110, 116, 101, 110, 116, 45, 83, 104, 97, 50, 53, 54 ]; value = hash } ]
+      ++ session_header b.session ++ type_header kind
+
+-- ? and the query, if there is one
+abbrev pub search : List ℕ → List ℕ
+search [] = []
+search (b ∷ rest) = 63 ∷ b ∷ rest
+
+unfoldable pub request :
+    Bucket → (method path : List ℕ) (parameters : List Pair) (hash : List ℕ) (kind body : Option (List ℕ)) → Request
+request b method path parameters hash kind body =
+    let sent = headers b hash kind in
+    let pairs = signed b.host sent in
+    record {
+      method = method;
+      url = [ 104, 116, 116, 112, 115, 58, 47, 47 ] ++ b.host ++ path ++ search (query parameters);
+      headers =
+        sent
+          ++ [ record {
+                 name = [ 65, 117, 116, 104, 111, 114, 105, 122, 97, 116, 105, 111, 110 ];
+                 value =
+                   authorization b.key_id b.secret b.time b.region [ 115, 51 ]
+                     (canonical_request method path parameters pairs hash) pairs
+               } ];
+      body = body
+    }
+
+-- /{bucket}/{key}
+unfoldable pub object_path : (name key : List ℕ) → List ℕ
+object_path name key = 47 ∷ name ++ 47 ∷ uri_encoded true key
+
+-- GET /{bucket}/{key}
+unfoldable pub get_object : Bucket → (key : List ℕ) → Option Request
+get_object b key =
+    cond (is_ready b && is_key key) (Some (request b [ 71, 69, 84 ] (object_path b.name key) [] (payload_hash []) None None)) None
+
+-- DELETE /{bucket}/{key}
+unfoldable pub delete_object : Bucket → (key : List ℕ) → Option Request
+delete_object b key =
+    cond (is_ready b && is_key key) (Some (request b [ 68, 69, 76, 69, 84, 69 ] (object_path b.name key) [] (payload_hash []) None None)) None
+
+-- PUT /{bucket}/{key}
+unfoldable pub put_object : Bucket → (key kind body : List ℕ) → Option Request
+put_object b key kind body =
+    cond (is_ready b && is_key key)
+      (Some (request b [ 80, 85, 84 ] (object_path b.name key) [] (payload_hash body) (Some kind) (Some body))) None
+
+-- PUT /{bucket}/{key}, with a body from somewhere else
+unfoldable pub put_file : Bucket → (key kind hash : List ℕ) → Option Request
+put_file b key kind hash =
+    cond (is_ready b && is_key key) (Some (request b [ 80, 85, 84 ] (object_path b.name key) [] hash (Some kind) None)) None
+
+abbrev pub parameter : (name value : List ℕ) → Pair
+parameter name value = record { name = encoded name; value = encoded value }
+
+abbrev pub with_next : Option (List ℕ) → List Pair → List Pair
+with_next None pairs = pairs
+with_next (Some next) pairs = inserted (parameter [ 99, 111, 110, 116, 105, 110, 117, 97, 116, 105, 111, 110, 45, 116, 111, 107, 101, 110 ] next) pairs
+
+-- GET /{bucket}?list-type=2&prefix={prefix}, and continuation-token={next} before those
+unfoldable pub list_objects : Bucket → (prefix : List ℕ) (next : Option (List ℕ)) → Option Request
+list_objects b prefix next =
+    cond (is_ready b)
+      (Some
+        (request b [ 71, 69, 84 ] (47 ∷ b.name)
+          (with_next next (inserted (parameter [ 112, 114, 101, 102, 105, 120 ] prefix) (inserted (parameter [ 108, 105, 115, 116, 45, 116, 121, 112, 101 ] [ 50 ]) [])))
+          (payload_hash []) None None))
+      None
+
+abbrev pub are_bytes : List ℕ → Bool
+are_bytes [] = true
+are_bytes (b ∷ rest) = cond (ltb b 256) (are_bytes rest) false
+
+-- A-Z a-z 0-9 - . _ ~ % /
+unfoldable pub is_safe : ℕ → Bool
+is_safe b =
+    (leb 65 b && leb b 90) || (leb 97 b && leb b 122) || (leb 48 b && leb b 57) || eqb b 45 || eqb b 46 || eqb b 95
+      || eqb b 126 || eqb b 37 || eqb b 47
+
+abbrev pub all_safe : List ℕ → Bool
+all_safe [] = true
+all_safe (b ∷ rest) = cond (is_safe b) (all_safe rest) false
+
+-- A key in a URL has only safe bytes, so it can't add a `?` or `#`, and no `.` or `..` between slashes, so nothing on the
+-- way takes the bucket out of the path.
+abbrev pub StaysInBucket : Type 0
+StaysInBucket =
+    (key : List ℕ) → are_bytes key ≡ true → is_key key ≡ true
+    → (all_safe (uri_encoded true key) ≡ true) × (has_no_dots 0 (uri_encoded true key) ≡ true)

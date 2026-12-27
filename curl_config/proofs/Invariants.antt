@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.curl_config.crate.given use
+    has_no_nul-given, is_line-given, is_name-given, is_url-given, put_escaped-given, put_headers-given, starts_with-given
+from Rattle.curl_config.specs use
+    all_named, are_headers, escaped, has_no_nul as no_nul, header_lines, is_line as line, is_printable, starts_with as starts
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub put_escaped {𝓁} : put_escaped-given {𝓁, _}
+put_escaped = record { loop-b = λ now. now.out.old ++ escaped now.b-iterator ≡ now.args.out.old ++ escaped now.text.now; }
+
+abbrev pub is_name {𝓁} : is_name-given {𝓁, _}
+is_name = record { loop-b = λ now. all_named now.b-iterator ≡ all_named now.text.now; }
+
+abbrev pub is_line {𝓁} : is_line-given {𝓁, _}
+is_line = record { loop-b = λ now. line now.b-iterator ≡ line now.text.now; }
+
+abbrev pub is_url {𝓁} : is_url-given {𝓁, _}
+is_url = record { loop-b = λ now. is_printable now.b-iterator ≡ is_printable now.url.now; }
+
+abbrev pub has_no_nul {𝓁} : has_no_nul-given {𝓁, _}
+has_no_nul = record { loop-b = λ now. no_nul now.b-iterator ≡ no_nul now.text.now; }
+
+abbrev pub starts_with {𝓁} : starts_with-given {𝓁, _}
+starts_with = record {
+  loop-i = λ now.
+      (starts (drop now.i now.text.now) (drop now.i now.start.now) ≡ starts now.text.now now.start.now)
+      × (now.i ≤ length now.start.now) × (now.i ≤ length now.text.now);
+  loop-i-measure = λ now. length now.start - now.i;
+}
+
+abbrev pub put_headers {𝓁} : put_headers-given {𝓁, _}
+put_headers = record {
+  loop-header = λ now.
+      (are_headers now.header-iterator ≡ are_headers now.headers.now)
+      × (now.out.old ++ header_lines now.header-iterator ≡ now.args.out.old ++ header_lines now.headers.now);
+}

@@ -1,0 +1,118 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.aws_sigv4.crate.given use
+    pairs-lowercase-given, pairs-trimmed-given, pairs-impl-Pairs-insert-given, pairs-impl-Pairs-query-given,
+    pairs-impl-Pairs-header_lines-given, pairs-impl-Pairs-names-given,
+    hex-encode-given, sha256-absorb-given, sha256-compress-given, sha256-key_block-given, sha256-last_blocks-given,
+    sha256-schedule-given, text-is_after-given, text-uri_encode-given
+from Rattle.aws_sigv4.specs.Hex use encoded
+from Rattle.aws_sigv4.types use pairs-Pair as Pair
+from Rattle.aws_sigv4.specs.Pairs use
+    header_lines, inserted, later_names, later_parameters, lowercase, names, query, trimmed, trims
+from Rattle.aws_sigv4.specs.Sha256 use absorbed, constants, extended, rounds, words
+from Rattle.aws_sigv4.specs.Text use is_after, uri_encoded
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub hex-encode {𝓁} : hex-encode-given {𝓁, _}
+hex-encode = record { loop-b = λ now. now.out ++ encoded now.b-iterator ≡ encoded now.bytes.now; }
+
+abbrev pub sha256-schedule {𝓁} : sha256-schedule-given {𝓁, _}
+sha256-schedule = record {
+  loop-i = λ now.
+      (now.w.old ++ words (drop now.i now.block.now) ≡ words now.block.now)
+      × (length now.w.old * 4 ≡ now.i) × (now.i ≤ 64);
+  loop-i-measure = λ now. 64 - now.i;
+  loop-t = λ now.
+      (extended (64 - now.t) now.w.old ≡ extended 48 (words now.block.now))
+      × (length now.w.old ≡ now.t) × (16 ≤ now.t) × (now.t ≤ 64);
+  loop-t-measure = λ now. 64 - now.t;
+}
+
+abbrev pub sha256-compress {𝓁} : sha256-compress-given {𝓁, _}
+sha256-compress = record {
+  loop-i = λ now.
+      (rounds now.s (drop now.i constants) (drop now.i now.w.old) ≡ rounds now.start constants now.w.old)
+      × (now.i ≤ 64);
+  loop-i-measure = λ now. 64 - now.i;
+}
+
+abbrev pub sha256-absorb {𝓁} : sha256-absorb-given {𝓁, _}
+sha256-absorb = record {
+  loop-i = λ now.
+      (absorbed ((length now.bytes.now - now.i) / 64) now.s (drop now.i now.bytes.now)
+        ≡ absorbed (length now.bytes.now / 64) now.start now.bytes.now)
+      × (now.i % 64 ≡ 0) × (now.i ≤ length now.bytes.now);
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub sha256-last_blocks {𝓁} : sha256-last_blocks-given {𝓁, _}
+sha256-last_blocks = record {
+  loop-zeros = λ now.
+      now.out ++ replicate now.zeros 0 ≡ now.rest.now ++ 128 ∷ replicate ((119 - now.len % 64) % 64) 0;
+  loop-zeros-measure = λ now. now.zeros;
+}
+
+abbrev pub sha256-key_block {𝓁} : sha256-key_block-given {𝓁, _}
+sha256-key_block = record {
+  loop-b = λ now. now.out ++ map (λ b. bit_xor b now.pad) now.b-iterator ≡ map (λ b. bit_xor b now.pad) now.key.now;
+  loop-left = λ now.
+      now.out ++ replicate now.left now.pad
+      ≡ map (λ b. bit_xor b now.pad) now.key.now ++ replicate (64 - length now.key.now) now.pad;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub text-uri_encode {𝓁} : text-uri_encode-given {𝓁, _}
+text-uri_encode = record {
+  loop-b = λ now.
+      now.out ++ uri_encoded now.keep_slash now.b-iterator ≡ uri_encoded now.keep_slash now.bytes.now;
+}
+
+abbrev pub text-is_after {𝓁} : text-is_after-given {𝓁, _}
+text-is_after = record {
+  loop-i = λ now.
+      (is_after (drop now.i now.x.now) (drop now.i now.y.now) ≡ is_after now.x.now now.y.now)
+      × (now.i ≤ length now.x.now) × (now.i ≤ length now.y.now);
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub pairs-lowercase {𝓁} : pairs-lowercase-given {𝓁, _}
+pairs-lowercase = record { loop-b = λ now. now.out ++ lowercase now.b-iterator ≡ lowercase now.bytes.now; }
+
+abbrev pub pairs-trimmed {𝓁} : pairs-trimmed-given {𝓁, _}
+pairs-trimmed = record { loop-b = λ now. trims now.out now.gap now.b-iterator ≡ trimmed now.bytes.now; }
+
+abbrev pub pairs-impl-Pairs-insert {𝓁} : pairs-impl-Pairs-insert-given {𝓁, _}
+pairs-impl-Pairs-insert = record {
+  loop-i = λ now.
+      let new : Pair = record { name = now.name; value = now.value } in
+      (take now.i now.self.old.items ++ inserted new (drop now.i now.self.old.items)
+        ≡ inserted new now.self.old.items)
+      × (now.i ≤ length now.self.old.items);
+  loop-i-measure = λ now. length now.self.items - now.i;
+}
+
+abbrev pub pairs-impl-Pairs-query {𝓁} : pairs-impl-Pairs-query-given {𝓁, _}
+pairs-impl-Pairs-query = record {
+  loop-pair = λ now.
+      now.out ++ cond now.first (query now.pair-iterator) (later_parameters now.pair-iterator)
+      ≡ query now.self.now.items;
+}
+
+abbrev pub pairs-impl-Pairs-header_lines {𝓁} : pairs-impl-Pairs-header_lines-given {𝓁, _}
+pairs-impl-Pairs-header_lines = record {
+  loop-pair = λ now. now.out ++ header_lines now.pair-iterator ≡ header_lines now.self.now.items;
+}
+
+abbrev pub pairs-impl-Pairs-names {𝓁} : pairs-impl-Pairs-names-given {𝓁, _}
+pairs-impl-Pairs-names = record {
+  loop-pair = λ now.
+      now.out ++ cond now.first (names now.pair-iterator) (later_names now.pair-iterator) ≡ names now.self.now.items;
+}

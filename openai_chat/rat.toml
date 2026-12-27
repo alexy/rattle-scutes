@@ -1,0 +1,9 @@
+[package]
+name = "openai_chat"
+version = "0.1.2"
+description = "Unofficial: requests for the OpenAI chat API and those like it, proved to be the JSON that their spec defines, with no text able to leave its string. By Alexy Khrabrov"
+license = "Apache-2.0"
+repository = "https://github.com/alexy/rattle-scutes"
+
+[dependencies]
+curl_config = { path = "../curl_config", version = "0.1.0" }

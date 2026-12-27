@@ -1,0 +1,29 @@
+from Rattle.cloudflare_api.specs.Calls use StaysOnePiece, all_safe, are_bytes, is_plain, segment, upper
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+-- A hex digit is plain.
+upper_plain : (n : ℕ) → n < 16 → is_plain (upper n) ≡ true
+unfolding is_plain upper
+upper_plain n small = grind
+
+is_byte : (b : ℕ) (rest : List ℕ) → are_bytes (b ∷ rest) ≡ true → (b < 256) × (are_bytes rest ≡ true)
+is_byte b rest bytes = grind
+
+high : (b : ℕ) → b < 256 → b / 16 < 16
+high b small = omega (small)
+
+low : (b : ℕ) → b % 16 < 16
+low b = omega
+
+pub stays_one_piece : StaysOnePiece
+stays_one_piece [] _ = refl
+stays_one_piece (b ∷ text) bytes =
+    let known = is_byte b text bytes in
+    grind (stays_one_piece text known.1, upper_plain (b / 16) (high b known.0), upper_plain (b % 16) (low b))

@@ -1,0 +1,31 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub upper : ℕ → ℕ
+upper n = cond (ltb n 10) (n + 48) (n + 55)
+
+-- A-Z a-z 0-9 - . _ ~
+unfoldable pub is_unreserved : ℕ → Bool
+is_unreserved b =
+    (leb 65 b && leb b 90) || (leb 97 b && leb b 122) || (leb 48 b && leb b 57) || eqb b 45 || eqb b 46 || eqb b 95
+      || eqb b 126
+
+unfoldable pub encoded_byte : (keep_slash : Bool) → ℕ → List ℕ
+encoded_byte keep_slash b =
+    cond (is_unreserved b || (keep_slash && eqb b 47)) [ b ] [ 37, upper (b / 16), upper (b % 16) ]
+
+abbrev pub uri_encoded : (keep_slash : Bool) → List ℕ → List ℕ
+uri_encoded _ [] = []
+uri_encoded keep_slash (b ∷ rest) = encoded_byte keep_slash b ++ uri_encoded keep_slash rest
+
+-- Whether the first text comes after the second, byte by byte.
+abbrev pub is_after : (x y : List ℕ) → Bool
+is_after [] _ = false
+is_after (_ ∷ _) [] = true
+is_after (a ∷ x) (b ∷ y) = cond (eqb a b) (is_after x y) (ltb b a)

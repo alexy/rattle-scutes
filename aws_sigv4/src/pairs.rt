@@ -1,0 +1,151 @@
+//! A request's headers or query, in the order that a signature needs.
+
+ghost { use Rattle.aws_sigv4.specs.Pairs as pairs };
+ghost { from native.List use drop, take };
+
+use crate::text::{is_after, put, uri_encode};
+
+/// A header or a query's parameter, as it is signed.
+#[derive(Drop)]
+pub struct Pair {
+    pub name: Vec<u8>,
+    pub value: Vec<u8>,
+}
+
+/// Pairs sorted by name, and then by value.
+#[derive(Drop)]
+pub struct Pairs {
+    items: Vec<Pair>,
+}
+
+fn lowercase(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ pairs.lowercase bytes.now }
+{
+    let mut out = Vec::with_capacity(bytes.len());
+    for &b in bytes {
+        if b >= 65 && b <= 90 { out.push(b + 32) } else { out.push(b) }
+    }
+    out
+}
+
+/// Without spaces at either end, and with one in place of several.
+fn trimmed(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ pairs.trimmed bytes.now }
+{
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut gap = false;
+    for &b in bytes {
+        if b == b' ' {
+            gap = out.len() > 0;
+        } else {
+            if gap {
+                out.push(b' ');
+            }
+            out.push(b);
+            gap = false;
+        }
+    }
+    out
+}
+
+fn comes_after(pair: &Pair, name: &[u8], value: &[u8]) -> bool
+    ensures { result ≡ pairs.comes_after pair.now.name pair.now.value name.now value.now }
+{
+    if is_after(&pair.name, name) {
+        true
+    } else if is_after(name, &pair.name) {
+        false
+    } else {
+        is_after(&pair.value, value)
+    }
+}
+
+impl Pairs {
+    pub fn new() -> Pairs
+        ensures { result.items ≡ [] }
+    {
+        Pairs { items: Vec::new() }
+    }
+
+    fn insert(&mut self, name: Vec<u8>, value: Vec<u8>)
+        ensures { self.new.items ≡ pairs.inserted (record { name = name; value = value }) self.old.items }
+    {
+        let mut i = 0;
+        while i < self.items.len() {
+            if comes_after(&self.items[i], &name, &value) {
+                break;
+            }
+            i += 1;
+        }
+        self.items.insert(i, Pair { name, value });
+    }
+
+    /// Adds a header. Its name becomes lowercase, and spaces around its value go. A header with several values has to
+    /// come once, with commas between them.
+    pub fn add_header(&mut self, name: &[u8], value: &[u8])
+        ensures {
+            self.new.items
+            ≡ pairs.inserted (record { name = pairs.lowercase name.now; value = pairs.trimmed value.now }) self.old.items
+        }
+    {
+        self.insert(lowercase(name), trimmed(value));
+    }
+
+    /// Adds a parameter of the query, which isn't encoded yet.
+    pub fn add_parameter(&mut self, name: &[u8], value: &[u8])
+        ensures {
+            self.new.items
+            ≡ pairs.inserted (record { name = pairs.encoded name.now; value = pairs.encoded value.now }) self.old.items
+        }
+    {
+        self.insert(uri_encode(name, false), uri_encode(value, false));
+    }
+
+    /// `name=value&name=value`
+    pub fn query(&self) -> Vec<u8>
+        ensures { result ≡ pairs.query self.now.items }
+    {
+        let mut out = Vec::new();
+        let mut first = true;
+        for pair in &self.items {
+            if !first {
+                out.push(b'&');
+            }
+            first = false;
+            put(&mut out, &pair.name);
+            out.push(b'=');
+            put(&mut out, &pair.value);
+        }
+        out
+    }
+
+    /// `name:value`, each on a line of its own.
+    pub fn header_lines(&self) -> Vec<u8>
+        ensures { result ≡ pairs.header_lines self.now.items }
+    {
+        let mut out = Vec::new();
+        for pair in &self.items {
+            put(&mut out, &pair.name);
+            out.push(b':');
+            put(&mut out, &pair.value);
+            out.push(b'\n');
+        }
+        out
+    }
+
+    /// `name;name`
+    pub fn names(&self) -> Vec<u8>
+        ensures { result ≡ pairs.names self.now.items }
+    {
+        let mut out = Vec::new();
+        let mut first = true;
+        for pair in &self.items {
+            if !first {
+                out.push(b';');
+            }
+            first = false;
+            put(&mut out, &pair.name);
+        }
+        out
+    }
+}

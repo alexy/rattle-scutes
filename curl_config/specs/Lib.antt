@@ -1,0 +1,108 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+from Rattle.curl_config.types use Header, Request
+
+-- A byte between quotes.
+abbrev pub escape : ℕ → List ℕ
+escape b =
+    cond (eqb b 92 || eqb b 34) [ 92, b ] (cond (eqb b 10) [ 92, 110 ] (cond (eqb b 13) [ 92, 114 ] [ b ]))
+
+abbrev pub escaped : List ℕ → List ℕ
+escaped [] = []
+escaped (b ∷ rest) = escape b ++ escaped rest
+
+unfoldable pub is_name_byte : ℕ → Bool
+is_name_byte b =
+    (leb 97 b && leb b 122) || (leb 65 b && leb b 90) || (leb 48 b && leb b 57) || eqb b 45 || eqb b 95 || eqb b 46
+
+abbrev pub all_named : List ℕ → Bool
+all_named [] = true
+all_named (b ∷ rest) = cond (is_name_byte b) (all_named rest) false
+
+abbrev pub is_name : List ℕ → Bool
+is_name [] = false
+is_name (b ∷ rest) = all_named (b ∷ rest)
+
+abbrev pub is_line : List ℕ → Bool
+is_line [] = true
+is_line (b ∷ rest) = cond (ltb b 32 || eqb b 127) false (is_line rest)
+
+abbrev pub is_printable : List ℕ → Bool
+is_printable [] = true
+is_printable (b ∷ rest) = cond (ltb b 33 || ltb 126 b) false (is_printable rest)
+
+abbrev pub starts_with : (text start : List ℕ) → Bool
+starts_with _ [] = true
+starts_with [] (_ ∷ _) = false
+starts_with (a ∷ text) (b ∷ start) = cond (eqb a b) (starts_with text start) false
+
+-- "https://" and "http://"
+unfoldable pub is_url : List ℕ → Bool
+is_url url =
+    is_printable url && (starts_with url [ 104, 116, 116, 112, 115, 58, 47, 47 ] || starts_with url [ 104, 116, 116, 112, 58, 47, 47 ])
+
+abbrev pub has_no_nul : List ℕ → Bool
+has_no_nul [] = true
+has_no_nul (b ∷ rest) = cond (eqb b 0) false (has_no_nul rest)
+
+unfoldable pub is_header : Header → Bool
+is_header h = is_name h.name && is_line h.value
+
+abbrev pub are_headers : List Header → Bool
+are_headers [] = true
+are_headers (h ∷ rest) = cond (is_header h) (are_headers rest) false
+
+-- What follows a header's name: ";" for an empty value, or else ": " and the value.
+abbrev pub after_name : List ℕ → List ℕ
+after_name [] = [ 59 ]
+after_name (b ∷ rest) = [ 58, 32 ] ++ escaped (b ∷ rest)
+
+-- `header = "NAME: VALUE"` and a new line
+unfoldable pub header_line : Header → List ℕ
+header_line h = [ 104, 101, 97, 100, 101, 114, 32, 61, 32, 34 ] ++ escaped h.name ++ after_name h.value ++ [ 34, 10 ]
+
+abbrev pub header_lines : List Header → List ℕ
+header_lines [] = []
+header_lines (h ∷ rest) = header_line h ++ header_lines rest
+
+abbrev pub is_body : Option (List ℕ) → Bool
+is_body None = true
+is_body (Some body) = has_no_nul body
+
+-- `data-raw = "BODY"` and a new line
+abbrev pub body_line : Option (List ℕ) → List ℕ
+body_line None = []
+body_line (Some body) = [ 100, 97, 116, 97, 45, 114, 97, 119, 32, 61, 32, 34 ] ++ escaped body ++ [ 34, 10 ]
+
+-- `globoff`, `request = "METHOD"` and `url = "URL"`, and then the headers and the body.
+unfoldable pub text : Request → List ℕ
+text r =
+    [ 103, 108, 111, 98, 111, 102, 102, 10, 114, 101, 113, 117, 101, 115, 116, 32, 61, 32, 34 ] ++ escaped r.method ++ [ 34, 10, 117, 114, 108, 32, 61, 32, 34 ] ++ escaped r.url
+      ++ [ 34, 10 ] ++ header_lines r.headers ++ body_line r.body
+
+unfoldable pub config : Request → Option (List ℕ)
+config r = cond (is_name r.method && is_url r.url && are_headers r.headers && is_body r.body) (Some (text r)) None
+
+-- How curl reads a value in quotes, by its manual: up to the next quote, and `\` changes what follows it.
+abbrev pub unescape : ℕ → ℕ
+unescape b = cond (eqb b 110) 10 (cond (eqb b 114) 13 (cond (eqb b 116) 9 (cond (eqb b 118) 11 b)))
+
+abbrev pub add : ℕ → Option (List ℕ × List ℕ) → Option (List ℕ × List ℕ)
+add b None = None
+add b (Some (value, rest)) = Some (b ∷ value, rest)
+
+-- The value, and what comes after its last quote. `after` says that a backslash came just before.
+abbrev pub reads : (after : Bool) → List ℕ → Option (List ℕ × List ℕ)
+reads _ [] = None
+reads true (b ∷ rest) = add (unescape b) (reads false rest)
+reads false (b ∷ rest) = cond (eqb b 34) (Some ([], rest)) (cond (eqb b 92) (reads true rest) (add b (reads false rest)))
+
+-- A quoted text reads back as itself, and ends at its own last quote.
+abbrev pub ReadsBack : Type 0
+ReadsBack = (value rest : List ℕ) → reads false (escaped value ++ 34 ∷ rest) ≡ Some (value, rest)

@@ -1,0 +1,9 @@
+[package]
+name = "cloudflare_api"
+version = "0.1.2"
+description = "Unofficial: requests for Cloudflare's API (zones, DNS records, cache, Workers KV) to pipe into curl, proved to be what their spec defines, with no id or value able to leave its place. By Alexy Khrabrov"
+license = "Apache-2.0"
+repository = "https://github.com/alexy/rattle-scutes"
+
+[dependencies]
+curl_config = { path = "../curl_config", version = "0.1.0" }

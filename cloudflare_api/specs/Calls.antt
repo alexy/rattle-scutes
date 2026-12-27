@@ -1,0 +1,110 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cloudflare_api.specs.Json use quoted
+from Rattle.cloudflare_api.types use DnsRecord
+from Rattle.curl_config.types use Header, Request
+
+unfoldable pub upper : ℕ → ℕ
+upper n = cond (ltb n 10) (n + 48) (n + 55)
+
+-- A-Z a-z 0-9 - . _ ~
+unfoldable pub is_plain : ℕ → Bool
+is_plain b =
+    (leb 65 b && leb b 90) || (leb 97 b && leb b 122) || (leb 48 b && leb b 57) || eqb b 45 || eqb b 46 || eqb b 95
+      || eqb b 126
+
+abbrev pub segment : List ℕ → List ℕ
+segment [] = []
+segment (b ∷ rest) = cond (is_plain b) [ b ] [ 37, upper (b / 16), upper (b % 16) ] ++ segment rest
+
+-- An empty piece, `.` and `..` would name another path.
+abbrev pub is_piece : List ℕ → Bool
+is_piece [] = false
+is_piece (a ∷ []) = not (eqb a 46)
+is_piece (a ∷ b ∷ []) = not (eqb a 46 && eqb b 46)
+is_piece (_ ∷ _ ∷ _ ∷ _) = true
+
+abbrev pub are_bytes : List ℕ → Bool
+are_bytes [] = true
+are_bytes (b ∷ rest) = cond (ltb b 256) (are_bytes rest) false
+
+abbrev pub all_safe : List ℕ → Bool
+all_safe [] = true
+all_safe (b ∷ rest) = cond (is_plain b || eqb b 37) (all_safe rest) false
+
+-- A piece of a URL has only plain bytes and `%`, so it can't add a `/`, `?`, `&` or `#`.
+abbrev pub StaysOnePiece : Type 0
+StaysOnePiece = (text : List ℕ) → are_bytes text ≡ true → all_safe (segment text) ≡ true
+
+-- https://api.cloudflare.com/client/v4 and the path, with the token and the content's type
+unfoldable pub request : (token method path kind : List ℕ) → Option (List ℕ) → Request
+request token method path kind body = record {
+    method = method;
+    url = [ 104, 116, 116, 112, 115, 58, 47, 47, 97, 112, 105, 46, 99, 108, 111, 117, 100, 102, 108, 97, 114, 101, 46, 99, 111, 109, 47, 99, 108, 105, 101, 110, 116, 47, 118, 52 ] ++ path;
+    headers = [
+        record { name = [ 65, 117, 116, 104, 111, 114, 105, 122, 97, 116, 105, 111, 110 ]; value = [ 66, 101, 97, 114, 101, 114, 32 ] ++ token },
+        record { name = [ 67, 111, 110, 116, 101, 110, 116, 45, 84, 121, 112, 101 ]; value = kind }
+      ];
+    body = body
+  }
+
+-- {"type":"TYPE","name":"NAME","content":"CONTENT","ttl":1,"proxied":true}, where 1 lets Cloudflare choose
+unfoldable pub record_json : DnsRecord → List ℕ
+record_json r =
+    [ 123, 34, 116, 121, 112, 101, 34, 58 ] ++ quoted r.kind ++ [ 44, 34, 110, 97, 109, 101, 34, 58 ] ++ quoted r.name ++ [ 44, 34, 99, 111, 110, 116, 101, 110, 116, 34, 58 ] ++ quoted r.content
+      ++ cond r.proxied [ 44, 34, 116, 116, 108, 34, 58, 49, 44, 34, 112, 114, 111, 120, 105, 101, 100, 34, 58, 116, 114, 117, 101, 125 ] [ 44, 34, 116, 116, 108, 34, 58, 49, 44, 34, 112, 114, 111, 120, 105, 101, 100, 34, 58, 102, 97, 108, 115, 101, 125 ]
+
+-- GET /zones?name={name}
+unfoldable pub list_zones : (token name : List ℕ) → Request
+list_zones token name =
+    request token [ 71, 69, 84 ] ([ 47, 122, 111, 110, 101, 115, 63, 110, 97, 109, 101, 61 ] ++ segment name) [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 106, 115, 111, 110 ] None
+
+-- GET /zones/{zone}/dns_records
+unfoldable pub list_records : (token zone : List ℕ) → Option Request
+list_records token zone =
+    cond (is_piece zone) (Some (request token [ 71, 69, 84 ] ([ 47, 122, 111, 110, 101, 115, 47 ] ++ segment zone ++ [ 47, 100, 110, 115, 95, 114, 101, 99, 111, 114, 100, 115 ]) [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 106, 115, 111, 110 ] None)) None
+
+
+-- DELETE /zones/{zone}/dns_records/{id}
+unfoldable pub delete_record : (token zone id : List ℕ) → Option Request
+delete_record token zone id =
+    cond (is_piece zone && is_piece id) (Some (request token [ 68, 69, 76, 69, 84, 69 ] ([ 47, 122, 111, 110, 101, 115, 47 ] ++ segment zone ++ [ 47, 100, 110, 115, 95, 114, 101, 99, 111, 114, 100, 115, 47 ] ++ segment id) [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 106, 115, 111, 110 ] None)) None
+
+
+-- POST /zones/{zone}/purge_cache
+unfoldable pub purge_cache : (token zone : List ℕ) → Option Request
+purge_cache token zone =
+    cond (is_piece zone) (Some (request token [ 80, 79, 83, 84 ] ([ 47, 122, 111, 110, 101, 115, 47 ] ++ segment zone ++ [ 47, 112, 117, 114, 103, 101, 95, 99, 97, 99, 104, 101 ]) [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 106, 115, 111, 110 ] (Some [ 123, 34, 112, 117, 114, 103, 101, 95, 101, 118, 101, 114, 121, 116, 104, 105, 110, 103, 34, 58, 116, 114, 117, 101, 125 ]))) None
+
+
+-- GET /accounts/{account}/storage/kv/namespaces/{namespace}/values/{key}
+unfoldable pub read_value : (token account namespace key : List ℕ) → Option Request
+read_value token account namespace key =
+    cond (is_piece account && is_piece namespace && is_piece key) (Some (request token [ 71, 69, 84 ] ([ 47, 97, 99, 99, 111, 117, 110, 116, 115, 47 ] ++ segment account ++ [ 47, 115, 116, 111, 114, 97, 103, 101, 47, 107, 118, 47, 110, 97, 109, 101, 115, 112, 97, 99, 101, 115, 47 ] ++ segment namespace ++ [ 47, 118, 97, 108, 117, 101, 115, 47 ] ++ segment key) [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 106, 115, 111, 110 ] None)) None
+
+
+-- DELETE /accounts/{account}/storage/kv/namespaces/{namespace}/values/{key}
+unfoldable pub delete_value : (token account namespace key : List ℕ) → Option Request
+delete_value token account namespace key =
+    cond (is_piece account && is_piece namespace && is_piece key) (Some (request token [ 68, 69, 76, 69, 84, 69 ] ([ 47, 97, 99, 99, 111, 117, 110, 116, 115, 47 ] ++ segment account ++ [ 47, 115, 116, 111, 114, 97, 103, 101, 47, 107, 118, 47, 110, 97, 109, 101, 115, 112, 97, 99, 101, 115, 47 ] ++ segment namespace ++ [ 47, 118, 97, 108, 117, 101, 115, 47 ] ++ segment key) [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 106, 115, 111, 110 ] None)) None
+
+
+-- POST /zones/{zone}/dns_records
+unfoldable pub create_record : (token zone : List ℕ) → DnsRecord → Option Request
+create_record token zone entry =
+    cond (is_piece zone) (Some (request token [ 80, 79, 83, 84 ] ([ 47, 122, 111, 110, 101, 115, 47 ] ++ segment zone ++ [ 47, 100, 110, 115, 95, 114, 101, 99, 111, 114, 100, 115 ]) [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 106, 115, 111, 110 ]
+      (Some (record_json entry)))) None
+
+
+-- PUT /accounts/{account}/storage/kv/namespaces/{namespace}/values/{key}
+unfoldable pub write_value : (token account namespace key value : List ℕ) → Option Request
+write_value token account namespace key value =
+    cond (is_piece account && is_piece namespace && is_piece key) (Some (request token [ 80, 85, 84 ]
+      ([ 47, 97, 99, 99, 111, 117, 110, 116, 115, 47 ] ++ segment account ++ [ 47, 115, 116, 111, 114, 97, 103, 101, 47, 107, 118, 47, 110, 97, 109, 101, 115, 112, 97, 99, 101, 115, 47 ] ++ segment namespace ++ [ 47, 118, 97, 108, 117, 101, 115, 47 ] ++ segment key)
+      [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 111, 99, 116, 101, 116, 45, 115, 116, 114, 101, 97, 109 ] (Some value))) None

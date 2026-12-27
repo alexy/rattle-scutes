@@ -1,0 +1,48 @@
+from Rattle.s3_requests.specs.Calls use StaysInBucket, all_safe, are_bytes, has_no_dots, is_key, is_safe
+from Rattle.aws_sigv4.specs.Text use encoded_byte, is_unreserved, upper, uri_encoded
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+-- A hex digit is safe, and neither a dot nor a slash.
+upper_safe : (n : ℕ) → n < 16 → (is_safe (upper n) ≡ true) × (eqb (upper n) 46 ≡ false) × (eqb (upper n) 47 ≡ false)
+unfolding is_safe
+upper_safe n small = grind
+
+is_byte : (b : ℕ) (rest : List ℕ) → are_bytes (b ∷ rest) ≡ true → (b < 256) × (are_bytes rest ≡ true)
+is_byte b rest bytes = grind
+
+high : (b : ℕ) → b < 256 → b / 16 < 16
+high b small = omega (small)
+
+low : (b : ℕ) → b % 16 < 16
+low b = omega
+
+safe : (key : List ℕ) → are_bytes key ≡ true → all_safe (uri_encoded true key) ≡ true
+unfolding encoded_byte is_unreserved is_safe
+safe [] _ = refl
+safe (b ∷ key) bytes =
+    let known = is_byte b key bytes in
+    grind (safe key known.1, upper_safe (b / 16) (high b known.0), upper_safe (b % 16) (low b))
+
+-- Encoding a key changes nothing about its dots.
+same_dots :
+    (key : List ℕ) (dots : ℕ) → are_bytes key ≡ true → has_no_dots dots (uri_encoded true key) ≡ has_no_dots dots key
+unfolding encoded_byte is_unreserved
+same_dots [] _ _ = refl
+same_dots (b ∷ key) dots bytes =
+    let known = is_byte b key bytes in
+    grind (same_dots key 0 known.1, same_dots key (suc dots) known.1, same_dots key 3 known.1,
+           upper_safe (b / 16) (high b known.0), upper_safe (b % 16) (low b))
+
+key_dots : (key : List ℕ) → is_key key ≡ true → has_no_dots 0 key ≡ true
+key_dots [] bad = grind
+key_dots (b ∷ key) good = good
+
+pub stays_in_bucket : StaysInBucket
+stays_in_bucket key bytes good = (safe key bytes , same_dots key 0 bytes ∙ key_dots key good)

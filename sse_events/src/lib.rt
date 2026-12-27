@@ -1,0 +1,369 @@
+//! Server-sent events, as LLM APIs and MCP stream them: the `text/event-stream` format of the WHATWG HTML standard,
+//! section 9.2.6. It does no IO: feed it bytes as they come, and it gives the events that they finish.
+//!
+//! What is proved: every function returns without a panic, the reader does what `specs/Lib.antt` says, and it
+//! doesn't matter how the network splits the stream. `retry` lines are skipped, and text isn't checked to be UTF-8.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// An event that the stream finished.
+#[derive(Drop)]
+pub struct Event {
+    /// The event's type. Empty if the stream named none, which means "message".
+    pub kind: Vec<u8>,
+    /// The `data` lines, with a newline between them.
+    pub text: Vec<u8>,
+    /// The last `id` that the stream gave, in this event or before it.
+    pub id: Vec<u8>,
+}
+
+/// Where the reading stands between two bytes.
+#[derive(Drop)]
+pub struct Reader {
+    limit: usize,
+    failed: bool,
+    first: bool,
+    after_cr: bool,
+    line: Vec<u8>,
+    kind: Vec<u8>,
+    text: Vec<u8>,
+    has_text: bool,
+    id: Vec<u8>,
+    ghost line_fits: { length line ≤ limit },
+    ghost text_fits: { length text ≤ limit },
+}
+
+/// Adds bytes at the end.
+fn put(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ bytes.now }
+{
+    out.extend_from_slice(bytes);
+}
+
+/// The bytes from `start` on.
+fn copy_from(bytes: &[u8], start: usize) -> Vec<u8>
+    requires { start ≤ length bytes.now }
+    ensures { result ≡ drop start bytes.now }
+{
+    let mut out = Vec::with_capacity(bytes.len() - start);
+    out.extend_from_slice(&bytes[start..]);
+    out
+}
+
+/// Where the first colon is, or else the line's length.
+fn colon(line: &[u8]) -> usize
+    ensures { result ≡ specs.colon line.now }
+    ensures inside { result ≤ length line.now }
+{
+    let mut i = 0;
+    while i < line.len() {
+        if line[i] == b':' {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// What follows the colon, without one space.
+fn after(line: &[u8], colon: usize) -> Vec<u8>
+    requires { colon ≤ length line.now }
+    ensures { result ≡ specs.after (drop colon line.now) }
+{
+    if colon == line.len() {
+        return Vec::new();
+    }
+    if colon + 1 < line.len() && line[colon + 1] == b' ' {
+        return copy_from(line, colon + 2);
+    }
+    copy_from(line, colon + 1)
+}
+
+/// What a field's name means.
+#[derive(Clone, Copy, Drop)]
+enum Field {
+    Data,
+    Kind,
+    Id,
+    Other,
+}
+
+fn is(x: &[u8], y: &[u8]) -> bool
+    ensures { result ≡ specs.same x.now y.now }
+{
+    let mut i = 0;
+    while i < x.len() && i < y.len() {
+        if x[i] != y[i] {
+            return false;
+        }
+        i += 1;
+    }
+    x.len() == y.len()
+}
+
+fn field(name: &[u8]) -> Field
+    ensures { result ≡ specs.field name.now }
+{
+    if is(name, b"data") {
+        Field::Data
+    } else if is(name, b"event") {
+        Field::Kind
+    } else if is(name, b"id") {
+        Field::Id
+    } else {
+        Field::Other
+    }
+}
+
+/// A line's field and its value.
+fn split(line: &[u8]) -> (Field, Vec<u8>)
+    ensures {
+        let colon = specs.colon line.now in
+        result ≡ (specs.field (take colon line.now), specs.after (drop colon line.now))
+    }
+{
+    let colon = colon(line);
+    (field(&line[0..colon]), after(line, colon))
+}
+
+/// Where the first line end at or after `start` is, or else the length.
+fn run_end(bytes: &[u8], start: usize) -> usize
+    requires { start ≤ length bytes.now }
+    ensures { result ≡ start + specs.run (drop start bytes.now) }
+    ensures inside { result ≤ length bytes.now }
+{
+    let mut i = start;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' || bytes[i] == b'\r' {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+fn has_nul(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.has_nul bytes.now }
+{
+    for &b in bytes {
+        if b == 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a line starts with a byte order mark.
+fn has_mark(line: &[u8]) -> bool
+    ensures { result ≡ specs.has_mark line.now }
+    ensures size { result ≡ true → 3 ≤ length line.now }
+{
+    if line.len() < 3 { false } else { is(&line[0..3], b"\xef\xbb\xbf") }
+}
+
+/// What the bytes so far gave.
+#[derive(Drop)]
+pub enum Step {
+    /// Nothing yet.
+    More,
+    Done(Event),
+    /// A line or an event's data is longer than the limit. This reader gives nothing more.
+    TooLong,
+}
+
+impl Reader {
+    /// At the start of a stream. `limit` is the most bytes that a line, or the data of one event, may have.
+    pub fn new(limit: usize) -> Reader
+        ensures { result ≡ specs.start limit }
+    {
+        Reader {
+            limit,
+            failed: false,
+            first: true,
+            after_cr: false,
+            line: Vec::new(),
+            kind: Vec::new(),
+            text: Vec::new(),
+            has_text: false,
+            id: Vec::new(),
+        }
+    }
+
+    /// Reads one byte.
+    #[inline(always)]
+    pub fn push(&mut self, b: u8) -> Step
+        ensures { specs.pushed self.old b ≡ (self.new, result) }
+    {
+        if self.failed {
+            return Step::TooLong;
+        }
+        let skipped = self.after_cr && b == b'\n';
+        self.after_cr = b == b'\r';
+        if skipped {
+            return Step::More;
+        }
+        if b == b'\n' || b == b'\r' {
+            return self.end_line();
+        }
+        if self.line.len() == self.limit {
+            self.failed = true;
+            return Step::TooLong;
+        }
+        self.line.push(b);
+        Step::More
+    }
+
+    fn end_line(&mut self) -> Step
+        ensures { specs.line_ended self.old ≡ (self.new, result) }
+    {
+        let start = if self.first && has_mark(&self.line) { 3 } else { 0 };
+        self.first = false;
+        if self.line.len() == start {
+            self.line.clear();
+            return self.dispatch();
+        }
+        let (field, value) = split(&self.line[start..]);
+        self.line.clear();
+        match field {
+            Field::Data => self.add_text(value),
+            Field::Kind => {
+                self.kind = value;
+                Step::More
+            }
+            Field::Id => {
+                if !has_nul(&value) {
+                    self.id = value;
+                }
+                Step::More
+            }
+            Field::Other => Step::More,
+        }
+    }
+
+    fn add_text(&mut self, value: Vec<u8>) -> Step
+        ensures { specs.text_added self.old value ≡ (self.new, result) }
+    {
+        let used = self.text.len();
+        let gap = if self.has_text { 1 } else { 0 };
+        if self.limit - used < gap || self.limit - used - gap < value.len() {
+            self.failed = true;
+            return Step::TooLong;
+        }
+        if self.has_text {
+            self.text.push(b'\n');
+            put(&mut self.text, &value);
+        } else if used == 0 {
+            self.text = value;
+        } else {
+            put(&mut self.text, &value);
+        }
+        self.has_text = true;
+        Step::More
+    }
+
+    fn dispatch(&mut self) -> Step
+        ensures { specs.dispatched self.old ≡ (self.new, result) }
+    {
+        let kind = std::mem::replace(&mut self.kind, Vec::new());
+        let text = std::mem::replace(&mut self.text, Vec::new());
+        let had = self.has_text;
+        self.has_text = false;
+        if !had {
+            return Step::More;
+        }
+        Step::Done(Event { kind, text, id: copy_from(&self.id, 0) })
+    }
+
+    /// Reads bytes as they came, and adds the events that they finish to `events`. `false` says that a limit was passed,
+    /// now or before.
+    pub fn read(&mut self, bytes: &[u8], events: &mut Vec<Event>) -> bool
+        ensures { specs.read_all self.old events.old bytes.now ≡ (self.new, events.new) }
+        ensures fine { result ≡ not self.new.failed }
+    {
+        let mut i = 0;
+        while i < bytes.len() {
+            let end = if self.failed || self.after_cr { i } else { run_end(bytes, i) };
+            if end > i && end - i <= self.limit - self.line.len() {
+                put(&mut self.line, &bytes[i..end]);
+                i = end;
+            } else {
+                match self.push(bytes[i]) {
+                    Step::Done(event) => events.push(event),
+                    Step::More => {}
+                    Step::TooLong => {}
+                }
+                i += 1;
+            }
+        }
+        !self.failed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Event, Reader};
+
+    #[partial]
+    fn all(text: &[u8]) -> Vec<Event> {
+        let mut events = Vec::new();
+        assert!(Reader::new(100).read(text, &mut events));
+        events
+    }
+
+    #[test]
+    #[partial]
+    fn reads_a_chat_stream() {
+        let events = all(b"data: {\"a\":1}\n\nevent: done\ndata: [DONE]\n\n");
+        assert!(events.len() == 2);
+        assert!(events[0].text == b"{\"a\":1}" && events[0].kind == b"");
+        assert!(events[1].text == b"[DONE]" && events[1].kind == b"done");
+    }
+
+    // The examples of the standard.
+    #[test]
+    #[partial]
+    fn joins_lines() {
+        let events = all(b"data: YHOO\ndata: +2\ndata: 10\n\n");
+        assert!(events.len() == 1 && events[0].text == b"YHOO\n+2\n10");
+    }
+
+    #[test]
+    #[partial]
+    fn keeps_ids_and_skips_comments() {
+        let events = all(b": test\n\ndata: first\nid: 1\n\ndata:second\n\ndata:  third\nid\n\n");
+        assert!(events.len() == 3);
+        assert!(events[0].text == b"first" && events[0].id == b"1");
+        assert!(events[1].text == b"second" && events[1].id == b"1");
+        assert!(events[2].text == b" third" && events[2].id == b"");
+    }
+
+    #[test]
+    #[partial]
+    fn gives_empty_text() {
+        let events = all(b"data\n\ndata\ndata\n\ndata:");
+        assert!(events.len() == 2 && events[0].text == b"" && events[1].text == b"\n");
+    }
+
+    #[test]
+    #[partial]
+    fn takes_every_line_end_and_a_mark() {
+        let events = all(b"\xef\xbb\xbfdata: a\r\ndata: b\rdata: c\n\r\n\r");
+        assert!(events.len() == 1 && events[0].text == b"a\nb\nc");
+    }
+
+    #[test]
+    #[partial]
+    fn stops_at_its_limit() {
+        let mut reader = Reader::new(8);
+        let mut events = Vec::new();
+        assert!(reader.read(b"data:123\n", &mut events));
+        assert!(reader.read(b"data:4567", &mut events) == false);
+        assert!(reader.read(b"\n\n", &mut events) == false);
+        assert!(events.len() == 0);
+        let mut reader = Reader::new(8);
+        assert!(reader.read(b"data:123\ndata:456\n", &mut events));
+        assert!(reader.read(b"data:7\n\n", &mut events) == false);
+        assert!(events.len() == 0);
+    }
+}

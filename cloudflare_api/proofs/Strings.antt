@@ -1,0 +1,17 @@
+from Rattle.cloudflare_api.specs.Json use StaysInside, digit, ends, escaped
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+-- A digit is neither a quote nor a backslash.
+digit_plain : (n : ℕ) → (eqb (digit n) 34 ≡ false) × (eqb (digit n) 92 ≡ false)
+digit_plain n = grind
+
+pub stays_inside : StaysInside
+stays_inside [] rest = refl
+stays_inside (b ∷ text) rest = grind (stays_inside text rest, digit_plain (b / 16), digit_plain (b % 16))

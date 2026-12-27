@@ -1,0 +1,258 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Sha ⦃this_target : ThisTarget⦄ where
+
+from Rattle.aws_sigv4.crate.needs use
+    sha256-plus-returns-goal, sha256-big0-returns-goal, sha256-big1-returns-goal, sha256-small0-returns-goal, sha256-small1-returns-goal, sha256-choose-returns-goal, sha256-majority-returns-goal, sha256-round-returns-goal, sha256-word-returns-goal, sha256-compress-returns-goal,
+    sha256-schedule-loop-t-preserved-goal, sha256-schedule-returns-goal, sha256-put_word-returns-goal,
+    sha256-put_state-returns-goal, sha256-last_blocks-returns-goal, sha256-digest-returns-goal,
+    sha256-key_block-returns-goal, sha256-hmac_short-returns-goal, sha256-hmac-returns-goal, sha256-absorb-loop-i-preserved-goal, sha256-last_blocks-loop-zeros-preserved-goal,
+    sha256-key_block-loop-left-preserved-goal, sha256-last_blocks-returns-clause-whole-goal
+from Rattle.aws_sigv4.types use sha256-State as State
+from Rattle.aws_sigv4.specs.Sha256 use
+    absorbed, added, big0, big1, choose, compress, constants, digest, extended, hmac, hmac_short,
+    initial, key_block, majority, next, padding, plus, round, rounds, schedule, small0,
+    small1, state_bytes, word, word_bytes, words
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Sequences.Slice use between
+from native.Nat use suc-add, zero-add
+from native.List use
+    drop-append_of_le, drop-drop, drop-take, drop_of_length-le, elements, get_elem?-eq-get_or, length-append, length-drop,
+    length-replicate, length-take_of_le, take-append-drop, take-append_of_le, take-length
+from std.Path use ap, sym, ◌∙◌
+
+pub sha256-plus-returns {𝓁} : sha256-plus-returns-goal {𝓁}
+unfolding plus
+sha256-plus-returns known = grind_qf
+
+pub sha256-big0-returns {𝓁} : sha256-big0-returns-goal {𝓁}
+unfolding big0
+sha256-big0-returns known = grind_qf
+
+pub sha256-big1-returns {𝓁} : sha256-big1-returns-goal {𝓁}
+unfolding big1
+sha256-big1-returns known = grind_qf
+
+pub sha256-small0-returns {𝓁} : sha256-small0-returns-goal {𝓁}
+unfolding small0
+sha256-small0-returns known = grind_qf
+
+pub sha256-small1-returns {𝓁} : sha256-small1-returns-goal {𝓁}
+unfolding small1
+sha256-small1-returns known = grind_qf
+
+pub sha256-choose-returns {𝓁} : sha256-choose-returns-goal {𝓁}
+unfolding choose
+sha256-choose-returns known = grind_qf
+
+pub sha256-majority-returns {𝓁} : sha256-majority-returns-goal {𝓁}
+unfolding majority
+sha256-majority-returns known = grind_qf
+
+pub sha256-round-returns {𝓁} : sha256-round-returns-goal {𝓁}
+unfolding round
+sha256-round-returns known = grind_qf
+
+pub sha256-word-returns {𝓁} : sha256-word-returns-goal {𝓁}
+unfolding word
+sha256-word-returns known = grind_qf
+
+pub sha256-compress-returns {𝓁} : sha256-compress-returns-goal {𝓁}
+unfolding added compress
+sha256-compress-returns known = grind (drop_of_length-le)
+
+at_or : (l : List ℕ) (i v : ℕ) → get_elem? l i ≡ Some v → get_or l i 0 ≡ v
+at_or l i v found = grind only (elements, found, at_bound l i found, get_elem?-eq-get_or l 0 (at_bound l i found))
+
+extended-step : (t : ℕ) (ws : List ℕ) → t < 64 → length ws ≡ t →
+    extended (64 - t) ws ≡ extended (64 - (t + 1)) (ws ++ [ next ws t ])
+extended-step t ws small size =
+    let left : 64 - t ≡ suc (64 - (t + 1)) = omega in
+    ap (λ n. extended n ws) left ∙ ap (λ n. extended (64 - (t + 1)) (ws ++ [ next ws n ])) size
+
+pub sha256-schedule-loop-t-preserved {𝓁} : sha256-schedule-loop-t-preserved-goal {𝓁}
+unfolding next
+sha256-schedule-loop-t-preserved known =
+    let step = extended-step known.loop-t.t known.loop-t.w known.loop-t-test.is known.loop-t.invariant.1 in
+    let one = at_or known.loop-t.w (known.loop-t.t - 2) known.element-value.value (grind_qf only (known.element-value.is, known.deref.ensures.value)) in
+    let two = at_or known.loop-t.w (known.loop-t.t - 7) known.element-value-2.value (grind_qf only (known.element-value-2.is, known.deref-2.ensures.value)) in
+    let three = at_or known.loop-t.w (known.loop-t.t - 15) known.element-value-3.value (grind_qf only (known.element-value-3.is, known.deref-3.ensures.value)) in
+    let four = at_or known.loop-t.w (known.loop-t.t - 16) known.element-value-4.value (grind_qf only (known.element-value-4.is, known.deref-4.ensures.value)) in
+    let value : known.plus-next.result ≡ next known.loop-t.w known.loop-t.t =
+      cc only (one, two, three, four, known.small1.ensures.value, known.plus.ensures.value, known.small0.ensures.value,
+        known.plus-2.ensures.value, known.plus-next.ensures.value) in
+    let pushed : known.borrow-push-2.new ≡ known.loop-t.w ++ [ next known.loop-t.w known.loop-t.t ] =
+      known.push-2.ensures.value ∙ ap (λ v. known.loop-t.w ++ [ v ]) value in
+    let size : length known.borrow-push-2.new ≡ known.loop-t.t + 1 =
+      ap (λ l. length l) pushed ∙ length-append known.loop-t.w [ next known.loop-t.w known.loop-t.t ]
+      ∙ ap (λ n. n + 1) known.loop-t.invariant.1 in
+    (
+      ap (λ n. extended (64 - n) known.borrow-push-2.new) known.t.is
+      ∙ ap (λ l. extended (64 - (known.loop-t.t + 1)) l) pushed ∙ sym step ∙ known.loop-t.invariant.0,
+      size ∙ sym known.t.is,
+      omega (known.t.is, known.loop-t.invariant.2),
+      omega (known.t.is, known.loop-t-test.is)
+    )
+
+pub sha256-schedule-returns {𝓁} : sha256-schedule-returns-goal {𝓁}
+unfolding schedule
+sha256-schedule-returns known = grind
+
+pub sha256-put_word-returns {𝓁} : sha256-put_word-returns-goal {𝓁}
+unfolding word_bytes
+sha256-put_word-returns known = grind (append_assoc)
+
+pub sha256-put_state-returns {𝓁} : sha256-put_state-returns-goal {𝓁}
+unfolding state_bytes
+sha256-put_state-returns known = grind (append_assoc)
+
+pub sha256-hmac_short-returns {𝓁} : sha256-hmac_short-returns-goal {𝓁}
+unfolding hmac_short
+sha256-hmac_short-returns known = grind
+
+pub sha256-hmac-returns {𝓁} : sha256-hmac-returns-goal {𝓁}
+unfolding hmac
+sha256-hmac-returns known = grind
+
+-- Blocks one after the other: first those of `front`, then those of `back`.
+pub absorbed-append : (count more : ℕ) (s : State) (front back : List ℕ) → length front ≡ count * 64 →
+    absorbed (count + more) s (front ++ back) ≡ absorbed more (absorbed count s front) back
+absorbed-append zero more s [] back size = ap (λ n. absorbed n s back) (zero-add more)
+absorbed-append zero more s (_ ∷ _) back size = absurd omega
+absorbed-append (suc count) more s front back size =
+    let long : 64 ≤ length front = omega in
+    let rest : length (drop 64 front) ≡ count * 64 = omega (length-drop 64 front) in
+    ap (λ n. absorbed n s (front ++ back)) (suc-add count more)
+    ∙ ap (λ b. absorbed (count + more) (compress s b) (drop 64 (front ++ back))) (take-append_of_le 64 front back long)
+    ∙ ap (λ b. absorbed (count + more) (compress s (take 64 front)) b) (drop-append_of_le 64 front back long)
+    ∙ absorbed-append count more (compress s (take 64 front)) (drop 64 front) back rest
+
+absorbed-step : (i : ℕ) (s : State) (bytes : List ℕ) → i % 64 ≡ 0 → length bytes % 64 ≡ 0 → i < length bytes →
+    absorbed ((length bytes - i) / 64) s (drop i bytes)
+    ≡ absorbed ((length bytes - (i + 64)) / 64) (compress s (take 64 (drop i bytes))) (drop (i + 64) bytes)
+absorbed-step i s bytes even whole inside =
+    let left : (length bytes - i) / 64 ≡ suc ((length bytes - (i + 64)) / 64) = omega in
+    ap (λ n. absorbed n s (drop i bytes)) left
+    ∙ ap (λ b. absorbed ((length bytes - (i + 64)) / 64) (compress s (take 64 (drop i bytes))) b) (drop-drop 64 i bytes)
+
+between_64 : (i : ℕ) (l : List ℕ) → between l i (i + 64) ≡ take 64 (drop i l)
+between_64 i l = grind (drop-take)
+
+pub sha256-absorb-loop-i-preserved {𝓁} : sha256-absorb-loop-i-preserved-goal {𝓁}
+sha256-absorb-loop-i-preserved known =
+    let step = absorbed-step known.loop-i.i known.loop-i.s known.args.bytes.now known.loop-i.invariant.1 known.requires
+          (grind_qf only (known.loop-i-test.is, known.len.ensures.value)) in
+    let block : known.index.result.now ≡ take 64 (drop known.loop-i.i known.args.bytes.now) =
+      known.index.ensures.value ∙ between_64 known.loop-i.i known.args.bytes.now in
+    let next : known.compress-s.result ≡ compress known.loop-i.s (take 64 (drop known.loop-i.i known.args.bytes.now)) =
+      known.compress-s.ensures.value ∙ ap (λ b. compress known.loop-i.s b) block in
+    let even : (known.loop-i.i + 64) % 64 ≡ 0 = omega (known.loop-i.invariant.1) in
+    let inside : known.loop-i.i + 64 ≤ length known.args.bytes.now =
+      omega (known.loop-i.invariant.1, known.requires, known.loop-i-test.is, known.len.ensures.value) in
+    (
+      ap (λ j. absorbed ((length known.args.bytes.now - j) / 64) known.compress-s.result (drop j known.args.bytes.now))
+          known.i.is
+        ∙ ap (λ c.
+            absorbed ((length known.args.bytes.now - (known.loop-i.i + 64)) / 64) c
+              (drop (known.loop-i.i + 64) known.args.bytes.now)) next
+        ∙ sym step ∙ known.loop-i.invariant.0,
+      ap (λ j. j % 64) known.i.is ∙ even,
+      omega (inside, known.i.is)
+    )
+
+replicate-step : (n a : ℕ) → 0 < n → replicate n a ≡ a ∷ replicate (n - 1) a
+unfolding replicate
+replicate-step zero a some = absurd omega
+replicate-step (suc n) a some = let less : n ≡ suc n - 1 = omega in ap (λ m. a ∷ replicate m a) less
+
+pub sha256-last_blocks-loop-zeros-preserved {𝓁} : sha256-last_blocks-loop-zeros-preserved-goal {𝓁}
+sha256-last_blocks-loop-zeros-preserved known =
+    grind (append_assoc, replicate-step known.loop-zeros.zeros 0 known.loop-zeros-test.is)
+
+pub sha256-key_block-loop-left-preserved {𝓁} : sha256-key_block-loop-left-preserved-goal {𝓁}
+sha256-key_block-loop-left-preserved known =
+    grind (append_assoc, replicate-step known.loop-left.left known.args.pad known.loop-left-test.is)
+
+pub length-padding : (len : ℕ) → length (padding len) ≡ (119 - len % 64) % 64 + 9
+unfolding padding word_bytes
+length-padding len = grind (length-append, length-replicate)
+
+no_more : (n a : ℕ) → n ≤ 0 → replicate n a ≡ []
+unfolding replicate
+no_more zero a none = refl
+no_more (suc n) a none = absurd omega
+
+pub sha256-last_blocks-returns {𝓁} : sha256-last_blocks-returns-goal {𝓁}
+unfolding padding
+sha256-last_blocks-returns known =
+    grind (append_assoc, append-nil, no_more known.loop-zeros.zeros 0 known.loop-zeros-test.is)
+
+last_size : (out rest : List ℕ) (zeros count : ℕ) → zeros ≤ 0 →
+    out ++ replicate zeros 0 ≡ rest ++ 128 ∷ replicate count 0 → length out + 0 ≡ length rest + (1 + count)
+last_size out rest zeros count none same =
+    let sizes : length (out ++ replicate zeros 0) ≡ length (rest ++ 128 ∷ replicate count 0) = ap (λ l. length l) same in
+    omega (sizes, length-append out (replicate zeros 0), length-append rest (128 ∷ replicate count 0),
+      length-replicate {A = ℕ} zeros 0, length-replicate {A = ℕ} count 0)
+
+pub sha256-last_blocks-returns-clause-whole {𝓁} : sha256-last_blocks-returns-clause-whole-goal {𝓁}
+sha256-last_blocks-returns-clause-whole known =
+    let size : length known.loop-zeros.out + 0 ≡ known.args.len % 64 + (1 + (119 - known.args.len % 64) % 64) =
+      last_size known.loop-zeros.out known.args.rest.now known.loop-zeros.zeros ((119 - known.args.len % 64) % 64)
+        known.loop-zeros-test.is known.loop-zeros.invariant
+      ∙ ap (λ n. n + (1 + (119 - known.args.len % 64) % 64)) known.requires in
+    omega (size, known.put_word.ensures.size, known.put_word-2.ensures.size)
+
+pub sha256-key_block-returns {𝓁} : sha256-key_block-returns-goal {𝓁}
+unfolding key_block
+sha256-key_block-returns known =
+    grind (append-nil, no_more known.loop-left.left known.args.pad known.loop-left-test.is)
+
+-- The whole blocks of a message first, and then the rest of it with the padding.
+digest-split : (m : List ℕ) →
+    let w = length m / 64 * 64 in
+    let tail = drop w m ++ padding (length m) in
+    absorbed (length (m ++ padding (length m)) / 64) initial (m ++ padding (length m))
+    ≡ absorbed (length tail / 64) (absorbed (length m / 64) initial (take w m)) tail
+digest-split m =
+    let w = length m / 64 * 64 in
+    let pad = padding (length m) in
+    let tail = drop w m ++ pad in
+    let front : length (take w m) ≡ length m / 64 * 64 = length-take_of_le w m omega in
+    let all : length (m ++ pad) / 64 ≡ length m / 64 + length tail / 64 =
+      omega (length-append m pad, length-append (drop w m) pad, length-drop w m, length-padding (length m)) in
+    let parts : m ++ pad ≡ take w m ++ tail =
+      ap (λ l. l ++ pad) (sym (take-append-drop w m)) ∙ append_assoc (take w m) (drop w m) pad in
+    ap (λ n. absorbed n initial (m ++ pad)) all
+    ∙ ap (λ l. absorbed (length m / 64 + length tail / 64) initial l) parts
+    ∙ absorbed-append (length m / 64) (length tail / 64) initial (take w m) tail front
+
+pub sha256-digest-returns {𝓁} : sha256-digest-returns-goal {𝓁}
+unfolding digest
+sha256-digest-returns known = known.put_state.ensures.value ∙ ap state_bytes (
+    let m = known.args.message.now in
+    let whole : known.whole.result ≡ length m / 64 * 64 =
+      known.whole.is ∙ ap (λ n. n / 64 * 64) known.len.ensures.value in
+    let front : known.index.result.now ≡ take (length m / 64 * 64) m =
+      known.index.ensures.value ∙ ap (λ n. take n m) whole in
+    let tail : known.deref.result.now ≡ drop (length m / 64 * 64) m ++ padding (length m) =
+      known.deref.ensures.value ∙ known.last_blocks-tail.ensures.value
+      ∙ ap (λ l. l ++ padding known.len-3.result)
+          (known.index-2.ensures.value ∙ ap (λ n. drop known.whole.result (take n m)) known.len-2.ensures.value
+            ∙ ap (λ l. drop known.whole.result l) (take-length m) ∙ ap (λ n. drop n m) whole)
+      ∙ ap (λ n. drop (length m / 64 * 64) m ++ padding n) known.len-3.ensures.value in
+    let blocks : length known.index.result.now / 64 ≡ length m / 64 =
+      omega (ap (λ l. length l) front, length-take_of_le (length m / 64 * 64) m omega) in
+    let middle : known.absorb-middle.result ≡ absorbed (length m / 64) initial (take (length m / 64 * 64) m) =
+      known.absorb-middle.ensures.value ∙ ap (λ n. absorbed n initial known.index.result.now) blocks
+      ∙ ap (λ l. absorbed (length m / 64) initial l) front in
+    known.absorb.ensures.value
+    ∙ ap (λ l. absorbed (length l / 64) known.absorb-middle.result l) tail
+    ∙ ap (λ c. absorbed (length (drop (length m / 64 * 64) m ++ padding (length m)) / 64) c
+        (drop (length m / 64 * 64) m ++ padding (length m))) middle
+    ∙ sym (digest-split m))

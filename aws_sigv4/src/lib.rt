@@ -1,0 +1,104 @@
+//! Signs AWS requests with Signature Version 4. It does no IO: give it a request's parts and the time, and it gives the
+//! `Authorization` header.
+//!
+//! What is proved: every function returns without a panic, and gives exactly what `specs/` defines, from SHA-256 up
+//! to the header. The definitions are written from FIPS 180-4, RFC 2104 and AWS's description. That they say what AWS
+//! means is tested against AWS's example, not proved. Nothing here is proved to take constant time, and secrets stay
+//! in freed memory.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod hex;
+mod pairs;
+mod sha256;
+mod sign;
+mod text;
+
+pub use pairs::{Pair, Pairs};
+pub use sign::{Signer, canonical_request, payload_hash, scope, signing_key, string_to_sign};
+pub use text::uri_encode;
+
+#[cfg(test)]
+mod tests {
+    use super::{Pairs, Signer, canonical_request, payload_hash, uri_encode};
+
+    #[partial]
+    fn pattern(len: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for i in 0..len {
+            out.push(((i % 256 * 7 + 3) % 256) as u8);
+        }
+        out
+    }
+
+    #[partial]
+    fn signer<'a>() -> Signer<'a> {
+        Signer {
+            key_id: b"AKIDEXAMPLE",
+            secret: b"wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+            time: b"20150830T123600Z",
+            region: b"us-east-1",
+            service: b"service",
+        }
+    }
+
+    // The lengths around the edges of a block. The hashes are from Python's hashlib.
+    #[test]
+    #[partial]
+    fn hashes() {
+        assert!(super::payload_hash(&pattern(0)) == b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert!(super::payload_hash(&pattern(3)) == b"6ab0dba1f4f1dfbb37b4f9eeb092c09fca4900ad32bdcd147d8dde35d6c87c35");
+        assert!(super::payload_hash(&pattern(55)) == b"e7313d333c272e639f790978283f9eb392e843d0f29b7016828bb1daa4aac70b");
+        assert!(super::payload_hash(&pattern(56)) == b"4324d65f3c103567f5589c710bc08f8523f929a9272e3af36fc968e52abc6c27");
+        assert!(super::payload_hash(&pattern(63)) == b"81c80242132f230c3bd41b3e63bbcff16107339549214a99614ff26664625055");
+        assert!(super::payload_hash(&pattern(64)) == b"39e3d7b6b5d075d37d053ad89b24b41bef4f3c29760c84447cab3f3be1882241");
+        assert!(super::payload_hash(&pattern(65)) == b"aacca6ff74fdbb296d165a45cecfa04e5127bc008770fbbdd48006f2d2fae95e");
+        assert!(super::payload_hash(&pattern(119)) == b"9ce7368e4daf32341631b492e80359dc9f594b48453cd0dd5bf0b19279cc177e");
+        assert!(super::payload_hash(&pattern(120)) == b"7836b787757e95e58b3ca5aec90b1b004e8deba1e50e9675af9cabf1a13a04b5");
+        assert!(super::payload_hash(&pattern(200)) == b"2c7e18c942ef065b526a2d4e5546283749cd3ddfb51d8fc71f42717363685f46");
+    }
+
+    #[test]
+    #[partial]
+    fn macs() {
+        assert!(crate::hex::encode(&crate::sha256::hmac(&pattern(0), &pattern(0))) == b"b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad");
+        assert!(crate::hex::encode(&crate::sha256::hmac(&pattern(20), &pattern(8))) == b"899cfb0cb0d099f60c6c0f321dd534fd6abcf693cc27a66cd404ec81da46d59c");
+        assert!(crate::hex::encode(&crate::sha256::hmac(&pattern(64), &pattern(64))) == b"5bc06492d41dfdf3ad044ed4121556b97ae51ec46d854c9b92bc4ed5e28cd68a");
+        assert!(crate::hex::encode(&crate::sha256::hmac(&pattern(65), &pattern(10))) == b"45ca8ca3c32617cc633de3a5a3976d50ea36a5cbead37d9b4b569f1233d77db5");
+        assert!(crate::hex::encode(&crate::sha256::hmac(&pattern(131), &pattern(152))) == b"b5826cf7281edd95efeda201f3cb99a21583246129f637a11d9f39a431cba024");
+    }
+
+    // `get-vanilla` of AWS's signature test suite.
+    #[test]
+    #[partial]
+    fn signs_get_vanilla() {
+        let mut headers = Pairs::new();
+        headers.add_header(b"X-Amz-Date", b"20150830T123600Z");
+        headers.add_header(b"Host", b"example.amazonaws.com");
+        let request = canonical_request(b"GET", b"/", &Pairs::new(), &headers, &payload_hash(b""));
+        let signer = signer();
+        assert!(signer.time.len() == 16);
+        assert!(signer.authorization(&request, &headers) == b"AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31");
+    }
+
+    // Sorting, encoding and trimming. The signature is from Python's hmac.
+    #[test]
+    #[partial]
+    fn signs_a_query() {
+        let mut headers = Pairs::new();
+        headers.add_header(b"My-Header", b"  a   b c ");
+        headers.add_header(b"X-Amz-Date", b"20150830T123600Z");
+        headers.add_header(b"Host", b"example.amazonaws.com");
+        let mut query = Pairs::new();
+        query.add_parameter(b"a", b"2");
+        query.add_parameter(b"a/b", b"x y");
+        query.add_parameter(b"a", b"1");
+        query.add_parameter(b"A", b"");
+        let path = uri_encode(b"/a b/\xc3\xa9", true);
+        let request = canonical_request(b"GET", &path, &query, &headers, &payload_hash(b""));
+        let signer = signer();
+        assert!(signer.time.len() == 16);
+        assert!(signer.signature(&request) == b"b6dcc3b03853dada7910163aa8b7c9be2f6aafd41255ecadf47109a23e287a33");
+    }
+}

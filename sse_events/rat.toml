@@ -1,0 +1,8 @@
+[package]
+name = "sse_events"
+version = "0.1.1"
+description = "Reads server-sent events (text/event-stream) as they arrive, proved to give the same events however the stream is split. By Alexy Khrabrov"
+license = "Apache-2.0"
+repository = "https://github.com/alexy/rattle-scutes"
+
+[dependencies]

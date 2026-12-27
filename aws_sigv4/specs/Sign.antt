@@ -1,0 +1,68 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+from Rattle.aws_sigv4.specs.Hex use encoded as hex
+from Rattle.aws_sigv4.specs.Pairs use header_lines, names, query
+from Rattle.aws_sigv4.specs.Sha256 use digest, hmac
+from Rattle.aws_sigv4.types use pairs-Pair as Pair
+
+-- Signature Version 4, as AWS's "Create a signed AWS API request" has it. Text is a list of its bytes.
+
+-- "AWS4"
+abbrev pub aws4 : List ℕ
+aws4 = [ 65, 87, 83, 52 ]
+
+-- "/aws4_request"
+abbrev pub request_end : List ℕ
+request_end = [ 47, 97, 119, 115, 52, 95, 114, 101, 113, 117, 101, 115, 116 ]
+
+-- "aws4_request"
+abbrev pub terminator : List ℕ
+terminator = [ 97, 119, 115, 52, 95, 114, 101, 113, 117, 101, 115, 116 ]
+
+-- "AWS4-HMAC-SHA256" and a new line
+abbrev pub algorithm_line : List ℕ
+algorithm_line = [ 65, 87, 83, 52, 45, 72, 77, 65, 67, 45, 83, 72, 65, 50, 53, 54, 10 ]
+
+-- "AWS4-HMAC-SHA256 Credential="
+abbrev pub credential : List ℕ
+credential = [ 65, 87, 83, 52, 45, 72, 77, 65, 67, 45, 83, 72, 65, 50, 53, 54, 32, 67, 114, 101, 100, 101, 110, 116, 105, 97, 108, 61 ]
+
+-- ", SignedHeaders="
+abbrev pub signed_headers : List ℕ
+signed_headers = [ 44, 32, 83, 105, 103, 110, 101, 100, 72, 101, 97, 100, 101, 114, 115, 61 ]
+
+-- ", Signature="
+abbrev pub signature_is : List ℕ
+signature_is = [ 44, 32, 83, 105, 103, 110, 97, 116, 117, 114, 101, 61 ]
+
+unfoldable pub payload_hash : List ℕ → List ℕ
+payload_hash body = hex (digest body)
+
+unfoldable pub canonical_request : (method path : List ℕ) (parameters headers : List Pair) (hash : List ℕ) → List ℕ
+canonical_request method path parameters headers hash =
+    method ++ 10 ∷ path ++ 10 ∷ query parameters ++ 10 ∷ header_lines headers ++ 10 ∷ names headers ++ 10 ∷ hash
+
+unfoldable pub scope : (day region service : List ℕ) → List ℕ
+scope day region service = day ++ 47 ∷ region ++ 47 ∷ service ++ request_end
+
+unfoldable pub string_to_sign : (time scope request : List ℕ) → List ℕ
+string_to_sign time scope request = algorithm_line ++ time ++ 10 ∷ scope ++ 10 ∷ payload_hash request
+
+unfoldable pub signing_key : (secret day region service : List ℕ) → List ℕ
+signing_key secret day region service = hmac (hmac (hmac (hmac (aws4 ++ secret) day) region) service) terminator
+
+unfoldable pub signature : (secret time region service request : List ℕ) → List ℕ
+signature secret time region service request =
+    let day = take 8 time in
+    hex (hmac (signing_key secret day region service) (string_to_sign time (scope day region service) request))
+
+unfoldable pub authorization : (key_id secret time region service request : List ℕ) (headers : List Pair) → List ℕ
+authorization key_id secret time region service request headers =
+    credential ++ key_id ++ 47 ∷ scope (take 8 time) region service ++ signed_headers ++ names headers ++ signature_is
+      ++ signature secret time region service request

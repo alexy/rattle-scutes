@@ -1,0 +1,40 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Texts ⦃this_target : ThisTarget⦄ where
+
+from Rattle.aws_sigv4.crate.needs use
+    text-is_after-returns-goal, text-is_unreserved-returns-goal, text-uri_encode-loop-b-preserved-goal
+from Rattle.aws_sigv4.specs.Text use encoded_byte, is_after, is_unreserved, uri_encoded
+from native.List use drop-eq-get_or-cons, drop_of_length-le
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+pub text-is_unreserved-returns {𝓁} : text-is_unreserved-returns-goal {𝓁}
+unfolding is_unreserved
+text-is_unreserved-returns known = grind_qf
+
+pub text-uri_encode-loop-b-preserved {𝓁} : text-uri_encode-loop-b-preserved-goal {𝓁}
+unfolding encoded_byte
+text-uri_encode-loop-b-preserved known = grind (append_assoc)
+
+-- Where one text ends, the longer one comes after the other.
+ended : (x y : List ℕ) (i : ℕ) → (length x ≤ i) ⊎ (length y ≤ i) → is_after (drop i x) (drop i y) ≡ ltb i (length x)
+ended x y i over =
+    let cases : (length x ≤ i) ⊎ (i < length x) = omega in
+    elim cases [
+      inl short ↦ ap (λ l. is_after l (drop i y)) (drop_of_length-le x short) ∙ grind
+    | inr long ↦
+        let none : length y ≤ i = grind in
+        ap (λ l. is_after l (drop i y)) (drop-eq-get_or-cons x i 0 long)
+        ∙ ap (λ l. is_after (get_or x i 0 ∷ drop (suc i) x) l) (drop_of_length-le y none) ∙ grind
+    ]
+
+pub text-is_after-returns {𝓁} : text-is_after-returns-goal {𝓁}
+text-is_after-returns known =
+    let over : (length known.args.x.now ≤ known.loop-i.i) ⊎ (length known.args.y.now ≤ known.loop-i.i) = grind in
+    grind (ended known.args.x.now known.args.y.now known.loop-i.i over)

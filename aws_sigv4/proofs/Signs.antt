@@ -1,0 +1,59 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Signs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.aws_sigv4.crate.needs use
+    sign-payload_hash-returns-goal,
+    sign-canonical_request-returns-goal,
+    sign-scope-returns-goal,
+    sign-string_to_sign-returns-goal,
+    sign-signing_key-returns-goal,
+    sign-impl-Signer-a-signature-returns-goal,
+    sign-impl-Signer-a-authorization-returns-goal,
+    pairs-comes_after-returns-goal, pairs-impl-Pairs-insert-loop-i-preserved-goal
+from Rattle.aws_sigv4.specs.Pairs use comes_after, inserted
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from Rattle.aws_sigv4.specs.Sign use
+    authorization, canonical_request, payload_hash, scope, signature, signing_key, string_to_sign
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+pub sign-payload_hash-returns {𝓁} : sign-payload_hash-returns-goal {𝓁}
+unfolding payload_hash
+sign-payload_hash-returns known = grind (append_assoc)
+
+pub sign-canonical_request-returns {𝓁} : sign-canonical_request-returns-goal {𝓁}
+unfolding canonical_request
+sign-canonical_request-returns known = grind (append_assoc)
+
+pub sign-scope-returns {𝓁} : sign-scope-returns-goal {𝓁}
+unfolding scope
+sign-scope-returns known = grind (append_assoc)
+
+pub sign-string_to_sign-returns {𝓁} : sign-string_to_sign-returns-goal {𝓁}
+unfolding string_to_sign
+sign-string_to_sign-returns known = grind (append_assoc)
+
+pub sign-signing_key-returns {𝓁} : sign-signing_key-returns-goal {𝓁}
+unfolding signing_key
+sign-signing_key-returns known = grind (append_assoc)
+
+pub sign-impl-Signer-a-signature-returns {𝓁} : sign-impl-Signer-a-signature-returns-goal {𝓁}
+unfolding signature
+sign-impl-Signer-a-signature-returns known = grind (append_assoc)
+
+pub sign-impl-Signer-a-authorization-returns {𝓁} : sign-impl-Signer-a-authorization-returns-goal {𝓁}
+unfolding authorization
+sign-impl-Signer-a-authorization-returns known = grind (append_assoc)
+
+pub pairs-comes_after-returns {𝓁} : pairs-comes_after-returns-goal {𝓁}
+unfolding comes_after
+pairs-comes_after-returns known = grind (append_assoc)
+
+pub pairs-impl-Pairs-insert-loop-i-preserved {𝓁} : pairs-impl-Pairs-insert-loop-i-preserved-goal {𝓁}
+pairs-impl-Pairs-insert-loop-i-preserved known = grind (append_assoc, take_next, drop_next)

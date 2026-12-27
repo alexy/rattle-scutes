@@ -1,0 +1,145 @@
+//! Requests for OpenAI's chat completions API, and for the many servers that take the same ones. Unofficial. It does no
+//! IO: `Chat::request` gives a `curl_config::Request`, and `curl_config::config` writes that for curl. Read a streamed
+//! reply with `sse_events`. Replies need a JSON parser, which isn't here.
+//!
+//! What is proved: every function returns without a panic, the body is the JSON that `specs/` defines, and no text,
+//! such as a prompt, can leave its string. That OpenAI takes this JSON is not proved. Text should be UTF-8.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod json;
+
+ghost { use Rattle.openai_chat.specs.Body as body };
+
+use curl_config::{Header, Request};
+use json::{put, put_string};
+
+/// Who says a message.
+#[derive(Clone, Copy, Drop)]
+pub enum Role {
+    System,
+    User,
+    Assistant,
+}
+
+/// One message of the conversation.
+#[derive(Drop)]
+pub struct Message {
+    pub role: Role,
+    pub content: Vec<u8>,
+}
+
+/// A conversation to go on with.
+#[derive(Drop)]
+pub struct Chat {
+    pub model: Vec<u8>,
+    pub messages: Vec<Message>,
+    /// Whether the reply comes piece by piece, as server-sent events.
+    pub stream: bool,
+}
+
+fn put_role(out: &mut Vec<u8>, role: Role)
+    ensures { out.new ≡ out.old ++ body.role role }
+{
+    match role {
+        Role::System => put(out, b"system"),
+        Role::User => put(out, b"user"),
+        Role::Assistant => put(out, b"assistant"),
+    }
+}
+
+fn put_message(out: &mut Vec<u8>, message: &Message)
+    ensures { out.new ≡ out.old ++ body.message message.now }
+{
+    put(out, b"{\"role\":\"");
+    put_role(out, message.role);
+    put(out, b"\",\"content\":");
+    put_string(out, &message.content);
+    out.push(b'}');
+}
+
+impl Chat {
+    /// The JSON of the request's body.
+    pub fn body(&self) -> Vec<u8>
+        ensures { result ≡ body.chat self.now }
+    {
+        let mut out = Vec::new();
+        put(&mut out, b"{\"model\":");
+        put_string(&mut out, &self.model);
+        put(&mut out, b",\"messages\":[");
+        let mut first = true;
+        for message in &self.messages {
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            put_message(&mut out, message);
+        }
+        if self.stream {
+            put(&mut out, b"],\"stream\":true}");
+        } else {
+            put(&mut out, b"]}");
+        }
+        out
+    }
+
+    /// The whole request. `base` is such as `https://api.openai.com/v1`, without a slash at the end.
+    pub fn request(&self, base: &[u8], api_key: &[u8]) -> Request
+        ensures { result ≡ body.request base.now api_key.now self.now }
+    {
+        let mut method = Vec::new();
+        put(&mut method, b"POST");
+        let mut url = Vec::new();
+        put(&mut url, base);
+        put(&mut url, b"/chat/completions");
+        let mut key = Vec::new();
+        put(&mut key, b"Bearer ");
+        put(&mut key, api_key);
+        let mut headers = Vec::new();
+        headers.push(header(b"Authorization", key));
+        let mut json = Vec::new();
+        put(&mut json, b"application/json");
+        headers.push(header(b"Content-Type", json));
+        Request { method, url, headers, body: Some(self.body()) }
+    }
+}
+
+fn header(name: &[u8], value: Vec<u8>) -> Header
+    ensures { result ≡ record { name = name.now; value = value } }
+{
+    let mut copy = Vec::new();
+    put(&mut copy, name);
+    Header { name: copy, value }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Chat, Message, Role};
+
+    #[partial]
+    fn chat(stream: bool) -> Chat {
+        let mut messages = Vec::new();
+        messages.push(Message { role: Role::System, content: b"Be brief.".to_vec() });
+        messages.push(Message { role: Role::User, content: b"Say \"hi\"\n\\ \xc3\xa9 \x01".to_vec() });
+        Chat { model: b"gpt-x".to_vec(), messages, stream }
+    }
+
+    #[test]
+    #[partial]
+    fn writes_a_chat() {
+        assert!(chat(true).body() == b"{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"system\",\"content\":\"Be brief.\"},{\"role\":\"user\",\"content\":\"Say \\\"hi\\\"\\u000a\\\\ \xc3\xa9 \\u0001\"}],\"stream\":true}");
+    }
+
+    #[test]
+    #[partial]
+    fn writes_for_curl() {
+        let request = chat(false).request(b"https://api.openai.com/v1", b"sk-test");
+        assert!(request.url == b"https://api.openai.com/v1/chat/completions");
+        assert!(request.headers.len() == 2);
+        assert!(request.headers[0].value == b"Bearer sk-test");
+        assert!(curl_config::config(&request).is_some());
+        let bad = chat(false).request(b"https://api.openai.com/v1", b"sk\nX-Evil: 1");
+        assert!(curl_config::config(&bad).is_none());
+    }
+}

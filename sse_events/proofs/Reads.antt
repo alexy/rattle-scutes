@@ -1,0 +1,232 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Reads ⦃this_target : ThisTarget⦄ where
+
+from Rattle.sse_events.crate.needs use
+    after-returns-goal, after-returns-then-line-eq32-goal, is-returns-goal, impl-Reader-read-loop-i-preserved-goal,
+    field-returns-goal,
+    has_mark-returns-goal,
+    has_mark-returns-clause-size-goal,
+    impl-Reader-push-returns-then-failed-goal,
+    impl-Reader-push-returns-then-skipped-goal,
+    impl-Reader-push-returns-then-b-eq13-goal,
+    impl-Reader-push-returns-then-len-limit-goal,
+    impl-Reader-push-returns-goal,
+    impl-Reader-end_line-returns-then-len-start-goal,
+    impl-Reader-end_line-returns-goal,
+    impl-Reader-add_text-returns-then-limit-len-goal,
+    impl-Reader-add_text-returns-goal,
+    impl-Reader-dispatch-returns-then-not-had-goal,
+    impl-Reader-dispatch-returns-goal
+from Rattle.sse_events.types use Event, More, Reader
+from Rattle.sse_events.specs use
+    after as after_of, dispatched, field, field_read, has_mark, line_ended, pushed, read_all, run, same, text_added, with_event
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.core.specs.Sequences.Slice use between
+from native.List use drop-drop, drop-take, elements, length-take, get_elem?-eq-get_or, drop_of_length-le, drop-eq-get_or-cons, drop-length, length-append
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, subst, sym, ◌∙◌
+
+at_or : (l : List ℕ) (i v : ℕ) → get_elem? l i ≡ Some v → get_or l i 0 ≡ v
+at_or l i v found = grind only (elements, found, at_bound l i found, get_elem?-eq-get_or l 0 (at_bound l i found))
+
+-- The length of a text with one more line.
+text_size : (text value : List ℕ) (has_text : Bool) →
+    length (text ++ cond has_text [ 10 ] [] ++ value) ≡ length text + (cond has_text 1 0 + length value)
+text_size text value true = omega (length-append (text ++ [ 10 ]) value, length-append text [ 10 ])
+text_size text value false = omega (length-append (text ++ []) value, length-append text [])
+
+-- What follows the colon at `i`.
+after_colon : (line : List ℕ) (i : ℕ) → i < length line →
+    after_of (drop i line)
+    ≡ cond (ltb (i + 1) (length line) && eqb (get_or line (i + 1) 0) 32) (drop (i + 2) line) (drop (i + 1) line)
+after_colon line i inside =
+    let cases : (suc i < length line) ⊎ (length line ≤ suc i) = omega in
+    elim cases [
+      inl more ↦
+        ap (λ l. after_of l) (drop-eq-get_or-cons line i 0 inside ∙ ap (λ l. get_or line i 0 ∷ l) (drop-eq-get_or-cons line (suc i) 0 more))
+        ∙ grind (drop-eq-get_or-cons line (suc i) 0 more)
+    | inr last ↦
+        ap (λ l. after_of l) (drop-eq-get_or-cons line i 0 inside) ∙ grind (drop_of_length-le line last)
+    ]
+
+pub after-returns-then-line-eq32 {𝓁} : after-returns-then-line-eq32-goal {𝓁}
+after-returns-then-line-eq32 known =
+    let more : known.args.colon + 1 < length known.args.line.now = grind in
+    let here : known.args.colon < length known.args.line.now = omega (more) in
+    let space : get_or known.args.line.now (known.args.colon + 1) 0 ≡ 32 =
+      grind (at_or known.args.line.now (known.args.colon + 1) known.element-line.value known.element-line.is) in
+    grind (after_colon known.args.line.now known.args.colon here, more, space)
+
+pub after-returns {𝓁} : after-returns-goal {𝓁}
+after-returns known =
+    let here : known.args.colon < length known.args.line.now = grind in
+    grind (after_colon known.args.line.now known.args.colon here, at_or known.args.line.now (known.args.colon + 1))
+
+ended : (x y : List ℕ) (i : ℕ) → i ≤ length x → i ≤ length y → (length x ≤ i) ⊎ (length y ≤ i) →
+    same (drop i x) (drop i y) ≡ eqb (length x) (length y)
+ended x y i in_x in_y over =
+    let cases : (length x ≤ i) ⊎ (i < length x) = omega in
+    let others : (length y ≤ i) ⊎ (i < length y) = omega in
+    elim cases [
+      inl short ↦ elim others [
+          inl both ↦ grind (drop_of_length-le x short, drop_of_length-le y both)
+        | inr long ↦ grind (drop_of_length-le x short, drop-eq-get_or-cons y i 0 long)
+        ]
+    | inr long ↦
+        let none : length y ≤ i = grind in grind (drop_of_length-le y none, drop-eq-get_or-cons x i 0 long)
+    ]
+
+pub is-returns {𝓁} : is-returns-goal {𝓁}
+is-returns known =
+    let over : (length known.args.x.now ≤ known.loop-i.i) ⊎ (length known.args.y.now ≤ known.loop-i.i) = grind in
+    grind (ended known.args.x.now known.args.y.now known.loop-i.i known.loop-i.invariant.1 known.loop-i.invariant.2 over)
+
+pub field-returns {𝓁} : field-returns-goal {𝓁}
+unfolding field
+field-returns known = grind (append_assoc)
+
+pub has_mark-returns {𝓁} : has_mark-returns-goal {𝓁}
+unfolding has_mark
+has_mark-returns known = grind (append_assoc)
+
+pub has_mark-returns-clause-size {𝓁} : has_mark-returns-clause-size-goal {𝓁}
+unfolding has_mark
+has_mark-returns-clause-size known = grind (append_assoc)
+
+pub impl-Reader-push-returns-then-failed {𝓁} : impl-Reader-push-returns-then-failed-goal {𝓁}
+unfolding pushed
+impl-Reader-push-returns-then-failed known = grind (append_assoc)
+
+pub impl-Reader-push-returns-then-skipped {𝓁} : impl-Reader-push-returns-then-skipped-goal {𝓁}
+unfolding pushed
+impl-Reader-push-returns-then-skipped known = grind (append_assoc)
+
+pub impl-Reader-push-returns-then-b-eq13 {𝓁} : impl-Reader-push-returns-then-b-eq13-goal {𝓁}
+unfolding pushed
+impl-Reader-push-returns-then-b-eq13 known = grind (append_assoc)
+
+pub impl-Reader-push-returns-then-len-limit {𝓁} : impl-Reader-push-returns-then-len-limit-goal {𝓁}
+unfolding pushed
+impl-Reader-push-returns-then-len-limit known = grind (append_assoc)
+
+pub impl-Reader-push-returns {𝓁} : impl-Reader-push-returns-goal {𝓁}
+unfolding pushed
+impl-Reader-push-returns known = grind (append_assoc)
+
+pub impl-Reader-end_line-returns-then-len-start {𝓁} : impl-Reader-end_line-returns-then-len-start-goal {𝓁}
+unfolding line_ended
+impl-Reader-end_line-returns-then-len-start known = grind (append_assoc)
+
+pub impl-Reader-end_line-returns {𝓁} : impl-Reader-end_line-returns-goal {𝓁}
+unfolding line_ended field_read
+impl-Reader-end_line-returns known = grind (append_assoc)
+
+pub impl-Reader-add_text-returns-then-limit-len {𝓁} : impl-Reader-add_text-returns-then-limit-len-goal {𝓁}
+unfolding text_added
+impl-Reader-add_text-returns-then-limit-len known =
+    grind (append_assoc, append-nil, text_size known.args.self.old.text known.args.value known.args.self.old.has_text)
+
+pub impl-Reader-add_text-returns {𝓁} : impl-Reader-add_text-returns-goal {𝓁}
+unfolding text_added
+impl-Reader-add_text-returns known =
+    grind (append_assoc, append-nil, text_size known.args.self.old.text known.args.value known.args.self.old.has_text)
+
+pub impl-Reader-dispatch-returns-then-not-had {𝓁} : impl-Reader-dispatch-returns-then-not-had-goal {𝓁}
+unfolding dispatched
+impl-Reader-dispatch-returns-then-not-had known = grind (append_assoc)
+
+pub impl-Reader-dispatch-returns {𝓁} : impl-Reader-dispatch-returns-goal {𝓁}
+unfolding dispatched
+impl-Reader-dispatch-returns known = grind (append_assoc)
+
+-- A byte within a line only adds to the line.
+push_plain : (r : Reader) (b : ℕ) → r.failed ≡ false → r.after_cr ≡ false → (eqb b 10 || eqb b 13) ≡ false →
+    length r.line < r.limit → pushed r b ≡ (record r { line = r.line ++ [ b ] }, More)
+unfolding pushed
+push_plain r b fine lone inside room = grind
+
+-- Reading up to the next line end adds those bytes to the line, all at once.
+read_run : (r : Reader) (events : List Event) (l : List ℕ) →
+    r.failed ≡ false → r.after_cr ≡ false → length r.line + run l ≤ r.limit →
+    read_all r events l ≡ read_all (record r { line = r.line ++ take (run l) l }) events (drop (run l) l)
+read_run r events [] fine lone fits = ap (λ x. read_all (record r { line = x }) events []) (sym (append-nil r.line))
+read_run r events (b ∷ rest) fine lone fits =
+    go (λ line still. read_run (record r { line = line }) events rest fine lone still) (eqb b 10 || eqb b 13) refl
+  where
+    go : ((line : List ℕ) → length line + run rest ≤ r.limit →
+            read_all (record r { line = line }) events rest
+            ≡ read_all (record r { line = line ++ take (run rest) rest }) events (drop (run rest) rest)) →
+        (ends : Bool) → (eqb b 10 || eqb b 13) ≡ ends →
+        read_all r events (b ∷ rest)
+        ≡ read_all (record r { line = r.line ++ take (run (b ∷ rest)) (b ∷ rest) }) events
+            (drop (run (b ∷ rest)) (b ∷ rest))
+    go later true ends =
+      ap (λ x. read_all (record r { line = x }) events (b ∷ rest)) (sym (append-nil r.line))
+      ∙ ap (λ c.
+          read_all (record r { line = r.line ++ take (cond c 0 (1 + run rest)) (b ∷ rest) }) events
+            (drop (cond c 0 (1 + run rest)) (b ∷ rest))) (sym ends)
+    go later false inside =
+      let more : length r.line + (1 + run rest) ≤ r.limit =
+        subst (λ c. length r.line + cond c 0 (1 + run rest) ≤ r.limit) inside fits in
+      let still : length (r.line ++ [ b ]) + run rest ≤ r.limit = omega (more, length-append r.line [ b ]) in
+      let one : 1 + run rest ≡ suc (run rest) = omega in
+      ap (λ s. read_all s.0 (with_event events s.1) rest) (push_plain r b fine lone inside (omega (more)))
+      ∙ later (r.line ++ [ b ]) still
+      ∙ ap (λ x. read_all (record r { line = x }) events (drop (run rest) rest))
+          (append_assoc r.line [ b ] (take (run rest) rest))
+      ∙ ap (λ n. read_all (record r { line = r.line ++ take n (b ∷ rest) }) events (drop n (b ∷ rest))) (sym one)
+      ∙ ap (λ c.
+          read_all (record r { line = r.line ++ take (cond c 0 (1 + run rest)) (b ∷ rest) }) events
+            (drop (cond c 0 (1 + run rest)) (b ∷ rest))) (sym inside)
+
+abbrev with_line : Reader → List ℕ → Reader
+with_line r l = record r { line = l }
+
+between_run : (i end : ℕ) (l : List ℕ) → between l i end ≡ take (end - i) (drop i l)
+between_run i end l = grind (drop-take)
+
+pub impl-Reader-read-loop-i-preserved {𝓁} : impl-Reader-read-loop-i-preserved-goal {𝓁}
+impl-Reader-read-loop-i-preserved known =
+    elim known.after-if-end-i.branch [
+      inl way ↦
+        let r = known.loop-i.self in
+        let rest = drop known.loop-i.i known.args.bytes.now in
+        let end = known.after-if-failed.end in
+        let fine : r.failed ≡ false = grind_qf in
+        let lone : r.after_cr ≡ false = grind_qf in
+        let ends : end ≡ known.loop-i.i + run rest = grind_qf in
+        let count : end - known.loop-i.i ≡ run rest = omega (ends) in
+        let part : way.index.result.now ≡ take (run rest) rest =
+          way.index.ensures.value ∙ between_run known.loop-i.i end known.args.bytes.now
+          ∙ ap (λ n. take n rest) count in
+        let line : way.borrow-put.new ≡ r.line ++ take (run rest) rest =
+          way.put.ensures.value ∙ ap (λ l. r.line ++ l) part in
+        let fits : length r.line + run rest ≤ r.limit =
+          omega (ends, way.if-end-i.is, way.if-end-limit.is, way.len-then-end-i.ensures.value, known.loop-i.invariant.2) in
+        let after : Reader = record r { line = r.line ++ take (run rest) rest } in
+        let self : known.after-if-end-i.self ≡ after = way.self-is ∙ ap (λ l. with_line r l) line in
+        let left : drop known.after-if-end-i.i known.args.bytes.now ≡ drop (run rest) rest =
+          ap (λ n. drop n known.args.bytes.now) (way.i-is ∙ ends)
+          ∙ sym (drop-drop (run rest) known.loop-i.i known.args.bytes.now) in
+        let inside : end ≤ length known.args.bytes.now = grind_qf in
+        let size : length after.line ≤ r.limit =
+          grind only (fits, length-append r.line (take (run rest) rest), length-take (run rest) rest) in
+        (
+          ap (λ x. read_all x known.after-if-end-i.events (drop known.after-if-end-i.i known.args.bytes.now)) self
+          ∙ ap (λ x. read_all after x (drop known.after-if-end-i.i known.args.bytes.now)) way.events-is
+          ∙ ap (λ x. read_all after known.loop-i.events x) left
+          ∙ sym (read_run r known.loop-i.events rest fine lone fits) ∙ known.loop-i.invariant.0,
+          omega (way.i-is, inside),
+          subst (λ x. length x.line ≤ x.limit) (sym self) size,
+          subst (λ x. length x.text ≤ x.limit) (sym self) known.loop-i.invariant.3
+        )
+    | inr way ↦ 
+        let step = drop_next known.args.bytes.now known.loop-i.i way.element-bytes.is in
+        grind_qf (step)
+    ]

@@ -1,0 +1,2 @@
+[workspace]
+members = ["aws_sigv4", "sse_events", "curl_config", "openai_chat", "cloudflare_api", "s3_requests"]

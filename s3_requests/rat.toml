@@ -1,0 +1,10 @@
+[package]
+name = "s3_requests"
+version = "0.1.2"
+description = "Unofficial: signed requests to read, write, list and delete objects in S3, R2 and other stores with S3's API, to pipe into curl, proved to be what their spec defines, with no key able to leave its bucket. By Alexy Khrabrov"
+license = "Apache-2.0"
+repository = "https://github.com/alexy/rattle-scutes"
+
+[dependencies]
+aws_sigv4 = { path = "../aws_sigv4", version = "0.1.1" }
+curl_config = { path = "../curl_config", version = "0.1.0" }

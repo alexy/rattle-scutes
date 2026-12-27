@@ -1,0 +1,34 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.s3_requests.crate.given use is_host-given, is_key-given, is_name-given, is_time-given, signed-given
+from Rattle.s3_requests.specs.Calls use are_host_bytes, are_name_bytes, has_no_dots, signed as signed_pairs, signed_after, time_from
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub is_host {𝓁} : is_host-given {𝓁, _}
+is_host = record { loop-b = λ now. are_host_bytes now.b-iterator ≡ are_host_bytes now.text.now; }
+
+abbrev pub is_name {𝓁} : is_name-given {𝓁, _}
+is_name = record { loop-b = λ now. are_name_bytes now.b-iterator ≡ are_name_bytes now.text.now; }
+
+abbrev pub is_time {𝓁} : is_time-given {𝓁, _}
+is_time = record {
+  loop-b = λ now. (time_from now.i now.b-iterator ≡ time_from 0 now.text.now) × (now.i + length now.b-iterator ≡ 16);
+}
+
+abbrev pub is_key {𝓁} : is_key-given {𝓁, _}
+is_key = record {
+  loop-b = λ now. (has_no_dots now.dots now.b-iterator ≡ has_no_dots 0 now.text.now) × (now.dots ≤ 3);
+}
+
+abbrev pub signed {𝓁} : signed-given {𝓁, _}
+signed = record {
+  loop-header = λ now. signed_after now.pairs.items now.header-iterator ≡ signed_pairs now.args.host.now now.args.headers.now;
+}

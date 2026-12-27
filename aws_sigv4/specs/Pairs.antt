@@ -1,0 +1,62 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+from Rattle.aws_sigv4.specs.Text use is_after, uri_encoded
+from Rattle.aws_sigv4.types use pairs-Pair as Pair
+
+abbrev pub lower : ℕ → ℕ
+lower b = cond (leb 65 b && leb b 90) (b + 32) b
+
+abbrev pub lowercase : List ℕ → List ℕ
+lowercase [] = []
+lowercase (b ∷ rest) = lower b ∷ lowercase rest
+
+-- What is left to read after `out`. `gap` says that spaces stand between them.
+abbrev pub trims : (out : List ℕ) (gap : Bool) → List ℕ → List ℕ
+trims out _ [] = out
+trims out gap (b ∷ rest) =
+    cond (eqb b 32) (trims out (ltb 0 (length out)) rest) (trims (out ++ cond gap [ 32 ] [] ++ [ b ]) false rest)
+
+abbrev pub trimmed : List ℕ → List ℕ
+trimmed bytes = trims [] false bytes
+
+abbrev pub encoded : List ℕ → List ℕ
+encoded bytes = uri_encoded false bytes
+
+-- Whether the first name and value come after the second ones.
+unfoldable pub comes_after : (name value other_name other_value : List ℕ) → Bool
+comes_after name value other_name other_value =
+    cond (is_after name other_name) true (cond (is_after other_name name) false (is_after value other_value))
+
+abbrev pub inserted : Pair → List Pair → List Pair
+inserted new [] = [ new ]
+inserted new (p ∷ rest) =
+    cond (comes_after p.name p.value new.name new.value) (new ∷ p ∷ rest) (p ∷ inserted new rest)
+
+abbrev pub parameter : Pair → List ℕ
+parameter p = p.name ++ 61 ∷ p.value
+
+abbrev pub later_parameters : List Pair → List ℕ
+later_parameters [] = []
+later_parameters (p ∷ rest) = 38 ∷ (parameter p ++ later_parameters rest)
+
+abbrev pub query : List Pair → List ℕ
+query [] = []
+query (p ∷ rest) = parameter p ++ later_parameters rest
+
+abbrev pub header_lines : List Pair → List ℕ
+header_lines [] = []
+header_lines (p ∷ rest) = (p.name ++ 58 ∷ p.value ++ [ 10 ]) ++ header_lines rest
+
+abbrev pub later_names : List Pair → List ℕ
+later_names [] = []
+later_names (p ∷ rest) = 59 ∷ (p.name ++ later_names rest)
+
+abbrev pub names : List Pair → List ℕ
+names [] = []
+names (p ∷ rest) = p.name ++ later_names rest

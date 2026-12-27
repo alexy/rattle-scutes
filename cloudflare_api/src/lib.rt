@@ -1,0 +1,288 @@
+//! Requests for Cloudflare's API: zones, DNS records, the cache and Workers KV. Unofficial. It does no IO: each function
+//! gives a `curl_config::Request`, and `curl_config::config` writes that for `curl --config -`. A program can so stand in
+//! a pipe with curl, and beside wrangler, which takes the same API token. Replies are JSON and need a parser, which isn't
+//! here.
+//!
+//! What is proved: every function returns without a panic, and gives the method, URL, headers and body that `specs/`
+//! defines. An id, name or key is one piece of its URL: it can't add a `/`, `?`, `&` or `#`, and an id or key can't be empty, `.` or `..`. No text can leave its JSON
+//! string. That Cloudflare takes these requests is not proved. Text in a DNS record should be UTF-8.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod json;
+
+ghost { use Rattle.cloudflare_api.specs.Calls as calls };
+
+use curl_config::{Header, Request};
+use json::{put, put_string};
+
+/// Cloudflare's API, with an API token. A function gives `None` if an id or key is empty, `.` or `..`.
+#[derive(Clone, Copy, Drop)]
+pub struct Api<'a> {
+    pub token: &'a [u8],
+}
+
+/// A DNS record to add. Cloudflare chooses its time to live.
+#[derive(Drop)]
+pub struct DnsRecord {
+    /// Such as `A` or `CNAME`.
+    pub kind: Vec<u8>,
+    pub name: Vec<u8>,
+    pub content: Vec<u8>,
+    /// Whether requests go through Cloudflare.
+    pub proxied: bool,
+}
+
+/// The uppercase digit of a number below 16.
+fn upper(n: u8) -> u8
+    requires { n < 16 }
+    ensures { result ≡ calls.upper n }
+{
+    if n < 10 { n + 48 } else { n + 55 }
+}
+
+fn is_plain(b: u8) -> bool
+    ensures { result ≡ calls.is_plain b }
+{
+    b >= b'A' && b <= b'Z' || b >= b'a' && b <= b'z' || b >= b'0' && b <= b'9' || b == b'-' || b == b'.' || b == b'_'
+        || b == b'~'
+}
+
+/// Whether a text can be a piece of a path. An empty one, `.` and `..` would name another path.
+fn is_piece(text: &[u8]) -> bool
+    ensures { result ≡ calls.is_piece text.now }
+{
+    if text.len() == 0 {
+        return false;
+    }
+    if text[0] != b'.' {
+        return true;
+    }
+    text.len() > 2 || text.len() == 2 && text[1] != b'.'
+}
+
+/// Adds a text as one piece of a URL: every byte but `A-Z a-z 0-9 - . _ ~` becomes `%XY`.
+fn put_segment(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ calls.segment text.now }
+{
+    for &b in text {
+        if is_plain(b) {
+            out.push(b);
+        } else {
+            out.push(b'%');
+            out.push(upper(b / 16));
+            out.push(upper(b % 16));
+        }
+    }
+}
+
+fn header(name: &[u8], value: Vec<u8>) -> Header
+    ensures { result ≡ record { name = name.now; value = value } }
+{
+    let mut copy = Vec::new();
+    put(&mut copy, name);
+    Header { name: copy, value }
+}
+
+fn record_json(entry: &DnsRecord) -> Vec<u8>
+    ensures { result ≡ calls.record_json entry.now }
+{
+    let mut out = Vec::new();
+    put(&mut out, b"{\"type\":");
+    put_string(&mut out, &entry.kind);
+    put(&mut out, b",\"name\":");
+    put_string(&mut out, &entry.name);
+    put(&mut out, b",\"content\":");
+    put_string(&mut out, &entry.content);
+    if entry.proxied {
+        put(&mut out, b",\"ttl\":1,\"proxied\":true}");
+    } else {
+        put(&mut out, b",\"ttl\":1,\"proxied\":false}");
+    }
+    out
+}
+
+impl<'a> Api<'a> {
+    fn request(&self, method: &[u8], path: Vec<u8>, content_type: &[u8], body: Option<Vec<u8>>) -> Request
+        ensures { result ≡ calls.request self.now.token.now method.now path content_type.now body }
+    {
+        let mut verb = Vec::new();
+        put(&mut verb, method);
+        let mut url = Vec::new();
+        put(&mut url, b"https://api.cloudflare.com/client/v4");
+        put(&mut url, &path);
+        let mut key = Vec::new();
+        put(&mut key, b"Bearer ");
+        put(&mut key, self.token);
+        let mut kind = Vec::new();
+        put(&mut kind, content_type);
+        let mut headers = Vec::new();
+        headers.push(header(b"Authorization", key));
+        headers.push(header(b"Content-Type", kind));
+        Request { method: verb, url, headers, body }
+    }
+
+    /// Your zones whose name is `name`.
+    pub fn list_zones(&self, name: &[u8]) -> Request
+        ensures { result ≡ calls.list_zones self.now.token.now name.now }
+    {
+        let mut path = Vec::new();
+        put(&mut path, b"/zones?name=");
+        put_segment(&mut path, name);
+        self.request(b"GET", path, b"application/json", None)
+    }
+
+    /// A zone's DNS records.
+    pub fn list_records(&self, zone: &[u8]) -> Option<Request>
+        ensures { result ≡ calls.list_records self.now.token.now zone.now }
+    {
+        if !is_piece(zone) {
+            return None;
+        }
+        let mut path = Vec::new();
+        put(&mut path, b"/zones/");
+        put_segment(&mut path, zone);
+        put(&mut path, b"/dns_records");
+        Some(self.request(b"GET", path, b"application/json", None))
+    }
+
+    /// Deletes a DNS record.
+    pub fn delete_record(&self, zone: &[u8], id: &[u8]) -> Option<Request>
+        ensures { result ≡ calls.delete_record self.now.token.now zone.now id.now }
+    {
+        if !is_piece(zone) || !is_piece(id) {
+            return None;
+        }
+        let mut path = Vec::new();
+        put(&mut path, b"/zones/");
+        put_segment(&mut path, zone);
+        put(&mut path, b"/dns_records/");
+        put_segment(&mut path, id);
+        Some(self.request(b"DELETE", path, b"application/json", None))
+    }
+
+    /// Empties a zone's whole cache.
+    pub fn purge_cache(&self, zone: &[u8]) -> Option<Request>
+        ensures { result ≡ calls.purge_cache self.now.token.now zone.now }
+    {
+        if !is_piece(zone) {
+            return None;
+        }
+        let mut path = Vec::new();
+        put(&mut path, b"/zones/");
+        put_segment(&mut path, zone);
+        put(&mut path, b"/purge_cache");
+        let mut body = Vec::new();
+        put(&mut body, b"{\"purge_everything\":true}");
+        Some(self.request(b"POST", path, b"application/json", Some(body)))
+    }
+
+    /// Reads a value of Workers KV. The reply is the value itself.
+    pub fn read_value(&self, account: &[u8], namespace: &[u8], key: &[u8]) -> Option<Request>
+        ensures { result ≡ calls.read_value self.now.token.now account.now namespace.now key.now }
+    {
+        if !is_piece(account) || !is_piece(namespace) || !is_piece(key) {
+            return None;
+        }
+        let mut path = Vec::new();
+        put(&mut path, b"/accounts/");
+        put_segment(&mut path, account);
+        put(&mut path, b"/storage/kv/namespaces/");
+        put_segment(&mut path, namespace);
+        put(&mut path, b"/values/");
+        put_segment(&mut path, key);
+        Some(self.request(b"GET", path, b"application/json", None))
+    }
+
+    /// Deletes a value of Workers KV.
+    pub fn delete_value(&self, account: &[u8], namespace: &[u8], key: &[u8]) -> Option<Request>
+        ensures { result ≡ calls.delete_value self.now.token.now account.now namespace.now key.now }
+    {
+        if !is_piece(account) || !is_piece(namespace) || !is_piece(key) {
+            return None;
+        }
+        let mut path = Vec::new();
+        put(&mut path, b"/accounts/");
+        put_segment(&mut path, account);
+        put(&mut path, b"/storage/kv/namespaces/");
+        put_segment(&mut path, namespace);
+        put(&mut path, b"/values/");
+        put_segment(&mut path, key);
+        Some(self.request(b"DELETE", path, b"application/json", None))
+    }
+
+    /// Adds a DNS record to a zone.
+    pub fn create_record(&self, zone: &[u8], entry: &DnsRecord) -> Option<Request>
+        ensures { result ≡ calls.create_record self.now.token.now zone.now entry.now }
+    {
+        if !is_piece(zone) {
+            return None;
+        }
+        let mut path = Vec::new();
+        put(&mut path, b"/zones/");
+        put_segment(&mut path, zone);
+        put(&mut path, b"/dns_records");
+        Some(self.request(b"POST", path, b"application/json", Some(record_json(entry))))
+    }
+
+    /// Writes a value of Workers KV.
+    pub fn write_value(&self, account: &[u8], namespace: &[u8], key: &[u8], value: Vec<u8>) -> Option<Request>
+        ensures { result ≡ calls.write_value self.now.token.now account.now namespace.now key.now value }
+    {
+        if !is_piece(account) || !is_piece(namespace) || !is_piece(key) {
+            return None;
+        }
+        let mut path = Vec::new();
+        put(&mut path, b"/accounts/");
+        put_segment(&mut path, account);
+        put(&mut path, b"/storage/kv/namespaces/");
+        put_segment(&mut path, namespace);
+        put(&mut path, b"/values/");
+        put_segment(&mut path, key);
+        Some(self.request(b"PUT", path, b"application/octet-stream", Some(value)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Api, DnsRecord};
+
+    #[test]
+    #[partial]
+    fn makes_a_record() {
+        let api = Api { token: b"t0" };
+        let entry = DnsRecord { kind: b"A".to_vec(), name: b"www".to_vec(), content: b"192.0.2.1".to_vec(), proxied: true };
+        let made = api.create_record(b"z1", &entry).unwrap();
+        assert!(made.method == b"POST");
+        assert!(made.url == b"https://api.cloudflare.com/client/v4/zones/z1/dns_records");
+        assert!(made.headers.len() == 2);
+        assert!(made.headers[0].value == b"Bearer t0");
+        assert!(made.body == Some(b"{\"type\":\"A\",\"name\":\"www\",\"content\":\"192.0.2.1\",\"ttl\":1,\"proxied\":true}".to_vec()));
+    }
+
+    #[test]
+    #[partial]
+    fn keeps_an_id_in_its_place() {
+        let api = Api { token: b"t0" };
+        let made = api.delete_record(b"z1", b"../x?a=1&b#c").unwrap();
+        assert!(made.method == b"DELETE");
+        assert!(made.url == b"https://api.cloudflare.com/client/v4/zones/z1/dns_records/..%2Fx%3Fa%3D1%26b%23c");
+        assert!(api.delete_record(b"z1", b"..").is_none());
+        assert!(api.purge_cache(b".").is_none());
+        assert!(api.list_records(b"").is_none());
+        assert!(api.delete_record(b"z1", b"..a").is_some());
+        assert!(api.delete_record(b"z1", b".a").is_some());
+        assert!(api.list_zones(b"example.com").url == b"https://api.cloudflare.com/client/v4/zones?name=example.com");
+        assert!(api.purge_cache(b"z").unwrap().body == Some(b"{\"purge_everything\":true}".to_vec()));
+    }
+
+    #[test]
+    #[partial]
+    fn writes_for_curl() {
+        let api = Api { token: b"t0" };
+        let made = api.write_value(b"a", b"n", b"k/1", b"say \"hi\"".to_vec()).unwrap();
+        assert!(curl_config::config(&made) == Some(b"globoff\nrequest = \"PUT\"\nurl = \"https://api.cloudflare.com/client/v4/accounts/a/storage/kv/namespaces/n/values/k%2F1\"\nheader = \"Authorization: Bearer t0\"\nheader = \"Content-Type: application/octet-stream\"\ndata-raw = \"say \\\"hi\\\"\"\n".to_vec()));
+        assert!(curl_config::config(&Api { token: b"t\nx: y" }.list_records(b"z").unwrap()).is_none());
+    }
+}

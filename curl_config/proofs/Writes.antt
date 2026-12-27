@@ -1,0 +1,89 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Writes ⦃this_target : ThisTarget⦄ where
+
+from Rattle.curl_config.crate.needs use
+    starts_with-returns-then-text-start-goal,
+    is_name_byte-returns-goal,
+    is_url-returns-then-b-gt126-goal,
+    is_url-returns-goal,
+    put_headers-returns-then-not-is_line-goal,
+    put_headers-loop-header-preserved-goal,
+    config-returns-then-not-is_url-goal,
+    config-returns-then-not-put_headers-goal,
+    config-returns-then-not-has_no_nul-goal,
+    config-returns-goal
+from Rattle.curl_config.specs use
+    config, header_line, is_header, is_name_byte, is_url, starts_with, text
+from native.List use drop-eq-get_or-cons, drop_of_length-le, elements, get_elem?-eq-get_or
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+at_or : (l : List ℕ) (i v : ℕ) → get_elem? l i ≡ Some v → get_or l i 0 ≡ v
+at_or l i v found = grind only (elements, found, at_bound l i found, get_elem?-eq-get_or l 0 (at_bound l i found))
+
+-- One place where the start isn't met is enough.
+apart : (text start : List ℕ) (i : ℕ) → i < length start →
+    (length text ≤ i) ⊎ ((i < length text) × (get_or text i 0 ≢ get_or start i 0)) →
+    starts_with (drop i text) (drop i start) ≡ false
+apart text start i inside (inl short) =
+    grind (drop_of_length-le text short, drop-eq-get_or-cons start i 0 inside)
+apart text start i inside (inr (long, other)) =
+    grind (drop-eq-get_or-cons text i 0 long, drop-eq-get_or-cons start i 0 inside, other)
+
+pub starts_with-returns-then-text-start {𝓁} : starts_with-returns-then-text-start-goal {𝓁}
+starts_with-returns-then-text-start known =
+    let i = known.loop-i.i in
+    let text = known.args.text.now in
+    let start = known.args.start.now in
+    let inside : i < length start = grind_qf in
+    let why : (length text ≤ i) ⊎ ((i < length text) × (get_or text i 0 ≢ get_or start i 0)) =
+      elim known.after-if-i-len-2.branch [
+        inl way ↦ inl (grind_qf)
+      | inr way ↦ inr (grind_qf, λ same. way.if-text-start.is (
+          sym (at_or text i way.element-text.value way.element-text.is) ∙ same
+          ∙ at_or start i way.element-start.value way.element-start.is))
+      ] in
+    sym (sym known.loop-i.invariant.0 ∙ apart text start i inside why)
+
+pub is_name_byte-returns {𝓁} : is_name_byte-returns-goal {𝓁}
+unfolding is_name_byte
+is_name_byte-returns known = grind (append_assoc, append-nil)
+
+pub is_url-returns-then-b-gt126 {𝓁} : is_url-returns-then-b-gt126-goal {𝓁}
+unfolding is_url
+is_url-returns-then-b-gt126 known = grind (append_assoc, append-nil)
+
+pub is_url-returns {𝓁} : is_url-returns-goal {𝓁}
+unfolding is_url
+is_url-returns known = grind (append_assoc, append-nil)
+
+pub put_headers-returns-then-not-is_line {𝓁} : put_headers-returns-then-not-is_line-goal {𝓁}
+unfolding is_header
+put_headers-returns-then-not-is_line known = grind (append_assoc, append-nil)
+
+pub put_headers-loop-header-preserved {𝓁} : put_headers-loop-header-preserved-goal {𝓁}
+unfolding is_header header_line
+put_headers-loop-header-preserved known = grind (append_assoc, append-nil)
+
+pub config-returns-then-not-is_url {𝓁} : config-returns-then-not-is_url-goal {𝓁}
+unfolding config
+config-returns-then-not-is_url known = grind (append_assoc, append-nil)
+
+pub config-returns-then-not-put_headers {𝓁} : config-returns-then-not-put_headers-goal {𝓁}
+unfolding config
+config-returns-then-not-put_headers known = grind (append_assoc, append-nil)
+
+pub config-returns-then-not-has_no_nul {𝓁} : config-returns-then-not-has_no_nul-goal {𝓁}
+unfolding config
+config-returns-then-not-has_no_nul known = grind (append_assoc, append-nil)
+
+pub config-returns {𝓁} : config-returns-goal {𝓁}
+unfolding config text
+config-returns known = grind (append_assoc, append-nil)

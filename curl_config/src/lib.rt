@@ -1,0 +1,210 @@
+//! An HTTP request as text for `curl --config -`. Rattle has no TLS yet, so a program can write this to a pipe, and curl
+//! sends it: `my_program | curl --config -`. A secret in a header then stays out of curl's arguments, which other users
+//! of the machine can see.
+//!
+//! What is proved: every function returns without a panic. `config` gives exactly what `specs/` defines, or `None` for a
+//! request with a byte that its place can't hold. What stands in quotes reads back as the same bytes, by a definition of
+//! how curl reads them, so no text can end its quotes or start an option. That curl reads it so is tested and not proved.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// A header, such as `accept: application/json`.
+#[derive(Drop)]
+pub struct Header {
+    pub name: Vec<u8>,
+    pub value: Vec<u8>,
+}
+
+/// A request, whose URL is encoded already.
+#[derive(Drop)]
+pub struct Request {
+    /// Such as `GET`.
+    pub method: Vec<u8>,
+    pub url: Vec<u8>,
+    pub headers: Vec<Header>,
+    /// None sends no body.
+    pub body: Option<Vec<u8>>,
+}
+
+/// Adds bytes at the end.
+fn put(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ bytes.now }
+{
+    out.extend_from_slice(bytes);
+}
+
+/// Adds a text as it stands between quotes.
+fn put_escaped(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ specs.escaped text.now }
+{
+    for &b in text {
+        if b == b'\\' || b == b'"' {
+            out.push(b'\\');
+            out.push(b);
+        } else if b == b'\n' {
+            out.push(b'\\');
+            out.push(b'n');
+        } else if b == b'\r' {
+            out.push(b'\\');
+            out.push(b'r');
+        } else {
+            out.push(b);
+        }
+    }
+}
+
+fn is_name_byte(b: u8) -> bool
+    ensures { result ≡ specs.is_name_byte b }
+{
+    b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'-' || b == b'_' || b == b'.'
+}
+
+/// Whether a name of a method or header is one: letters, digits and `-`, `_`, `.`, and at least one.
+fn is_name(text: &[u8]) -> bool
+    ensures { result ≡ specs.is_name text.now }
+{
+    if text.len() == 0 {
+        return false;
+    }
+    for &b in text {
+        if !is_name_byte(b) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether a text has no control characters, so that it can't start another header.
+fn is_line(text: &[u8]) -> bool
+    ensures { result ≡ specs.is_line text.now }
+{
+    for &b in text {
+        if b < 32 || b == 127 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether a URL is one of `http` or `https`, and has only printable ASCII without spaces.
+fn is_url(url: &[u8]) -> bool
+    ensures { result ≡ specs.is_url url.now }
+{
+    for &b in url {
+        if b < 33 || b > 126 {
+            return false;
+        }
+    }
+    starts_with(url, b"https://") || starts_with(url, b"http://")
+}
+
+fn starts_with(text: &[u8], start: &[u8]) -> bool
+    ensures { result ≡ specs.starts_with text.now start.now }
+{
+    let mut i = 0;
+    while i < start.len() {
+        if i >= text.len() || text[i] != start[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn has_no_nul(text: &[u8]) -> bool
+    ensures { result ≡ specs.has_no_nul text.now }
+{
+    for &b in text {
+        if b == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Adds the headers, or says that one can't be sent.
+fn put_headers(out: &mut Vec<u8>, headers: &[Header]) -> bool
+    ensures { result ≡ specs.are_headers headers.now }
+    ensures lines { result ≡ true → out.new ≡ out.old ++ specs.header_lines headers.now }
+{
+    for header in headers {
+        if !is_name(&header.name) || !is_line(&header.value) {
+            return false;
+        }
+        put(out, b"header = \"");
+        put_escaped(out, &header.name);
+        if header.value.len() == 0 {
+            // curl leaves out a header that ends with a colon, and sends an empty one for this.
+            out.push(b';');
+        } else {
+            put(out, b": ");
+            put_escaped(out, &header.value);
+        }
+        put(out, b"\"\n");
+    }
+    true
+}
+
+/// The config, or `None` for a request that has a byte where it can't stand: a control character in a header, a space in
+/// the URL, or a zero byte in the body, which curl's config can't hold.
+pub fn config(request: &Request) -> Option<Vec<u8>>
+    ensures { result ≡ specs.config request.now }
+{
+    if !is_name(&request.method) || !is_url(&request.url) {
+        return None;
+    }
+    let mut out = Vec::new();
+    put(&mut out, b"globoff\nrequest = \"");
+    put_escaped(&mut out, &request.method);
+    put(&mut out, b"\"\nurl = \"");
+    put_escaped(&mut out, &request.url);
+    put(&mut out, b"\"\n");
+    if !put_headers(&mut out, &request.headers) {
+        return None;
+    }
+    if let Some(body) = &request.body {
+        if !has_no_nul(body) {
+            return None;
+        }
+        put(&mut out, b"data-raw = \"");
+        put_escaped(&mut out, body);
+        put(&mut out, b"\"\n");
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Header, Request, config};
+
+    #[partial]
+    fn request(url: &[u8], value: &[u8], body: Option<Vec<u8>>) -> Request {
+        let mut headers = Vec::new();
+        headers.push(Header { name: b"X-Test".to_vec(), value: value.to_vec() });
+        Request { method: b"POST".to_vec(), url: url.to_vec(), headers, body }
+    }
+
+    #[test]
+    #[partial]
+    fn writes_a_post() {
+        let made = config(&request(b"https://example.com/a?b=1", b"a \"b\" \\", Some(b"{\"x\":\n\"@y\"}".to_vec())));
+        assert!(made == Some(b"globoff\nrequest = \"POST\"\nurl = \"https://example.com/a?b=1\"\nheader = \"X-Test: a \\\"b\\\" \\\\\"\ndata-raw = \"{\\\"x\\\":\\n\\\"@y\\\"}\"\n".to_vec()));
+    }
+
+    #[test]
+    #[partial]
+    fn refuses_what_would_break_out() {
+        assert!(config(&request(b"https://example.com/", b"a\r\nHost: evil", None)) == None);
+        assert!(config(&request(b"https://example.com/ x", b"a", None)) == None);
+        assert!(config(&request(b"file:///etc/passwd", b"a", None)) == None);
+        assert!(config(&request(b"https://example.com/", b"a", Some(b"\x00".to_vec()))) == None);
+    }
+
+    #[test]
+    #[partial]
+    fn sends_an_empty_header() {
+        let made = config(&request(b"http://localhost/", b"", None));
+        assert!(made == Some(b"globoff\nrequest = \"POST\"\nurl = \"http://localhost/\"\nheader = \"X-Test;\"\n".to_vec()));
+    }
+}

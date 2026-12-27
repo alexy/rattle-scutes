@@ -1,0 +1,28 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Bodies ⦃this_target : ThisTarget⦄ where
+
+from Rattle.openai_chat.crate.needs use
+    put_message-returns-goal,
+    impl-Chat-body-returns-goal,
+    impl-Chat-request-returns-goal
+from Rattle.openai_chat.specs.Body use chat, message, request
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, replicate, set
+from std.List use append-nil, append_assoc, map, reverse
+from std.Path use ap, sym, ◌∙◌
+
+pub put_message-returns {𝓁} : put_message-returns-goal {𝓁}
+unfolding message
+put_message-returns known = grind (append_assoc, append-nil)
+
+pub impl-Chat-body-returns {𝓁} : impl-Chat-body-returns-goal {𝓁}
+unfolding chat
+impl-Chat-body-returns known = grind (append_assoc, append-nil)
+
+pub impl-Chat-request-returns {𝓁} : impl-Chat-request-returns-goal {𝓁}
+unfolding request
+impl-Chat-request-returns known = grind (append_assoc, append-nil)
